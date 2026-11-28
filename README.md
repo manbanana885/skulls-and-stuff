@@ -112,14 +112,21 @@ hides after 5 seconds without mouse movement.
 
 - **Menus:** the main menu has **Local Play** (pick your body, 2-player co-op), **Online Play** (host or join a
   net game) and **Settings**. UP / DOWN choose, ENTER / A select, ESC / B back; the mouse works too.
-- **Settings:** demand mode, damage numbers, sound and music volume, fullscreen, and whether the story plays at
-  startup ("Tell me a new story" plays a fresh one any time). Everything is saved as you change it.
-- **Demand mode (Settings)** steps HIGH / MID / LOW. Lower modes put fewer monsters on the
-  map to go easy on slower machines, and make up for it: MID has about 3/4 of the monsters with 1.4x health,
-  LOW about half with 2x health, and both make them quicker and more aggressive. Lower modes also spawn fewer
-  particles and gibs, and LOW draws with half-size sprites at 960 x 540, stretched to fill the screen (about a
-  third of the drawing work; switching to or from LOW changes the sprites at the next launch). A Raspberry Pi starts on LOW, a PC on HIGH. In a net game the whole session runs at the lowest
-  mode anyone in it has (the lobby shows everyone's), so a Pi joining a PC game isn't buried in monsters.
+- **Settings:** demand mode, the demand / FPS readout, damage numbers, sound and music volume, fullscreen, and
+  whether the story plays at startup ("Tell me a new story" plays a fresh one any time). Everything is saved as
+  you change it. Settings are also on the pause menu.
+- **Demand mode (Settings)** steps HIGH / MID / LOW. It only changes the graphics: every mode has the same
+  monsters, with the same health and behaviour, so players on different modes can share a net game.
+  - HIGH: full-size sprites at full resolution, every particle and gib.
+  - MID: full-size sprites, about 70% of the particles and 60% of the gibs and weather (snow, ash, embers).
+  - LOW: half-size sprites drawn at 960 x 540 and stretched to the screen (about a third of the drawing work),
+    about 45% of the particles and a third of the gibs and weather.
+  - Particles, gibs and weather change straight away. The sprite size is set when the game starts, so switching
+    to or from LOW adds **RESTART NOW TO APPLY** under the setting (or it applies at the next launch).
+  - A Raspberry Pi starts on LOW, a PC on HIGH.
+- **To see what's running:** the window title names the mode and sprite size, and **F3** (or Settings > Show
+  demand / FPS) puts a readout in the corner: the mode, the sprite size and resolution actually in use, the
+  frame rate, update and draw times, and the particle / gib / monster counts.
 
 - **Pick up: E, or the bottom face button** (A on Xbox, B on a SNES-style pad). Takes whatever you're next to
   and facing: a gun, a module, a barrel, or your own deployed turret. A turret packs into the selected D-pad
@@ -130,6 +137,8 @@ hides after 5 seconds without mouse movement.
 
 ENTER / START pauses: the pause screen shows your two guns (E / A takes the
 highlighted one in hand) and your modules (arrows / D-pad to move, E / A to equip or unequip, R / X to drop).
+ESC opens the pause menu instead: **Resume, Gear & Backpack, Settings, Quit to Title** (Quit asks twice, since
+it ends the run). TAB / SELECT, or clicking the MENU bar, switches between the gear page and the menu.
 Player 2 joins any time by pressing BACK / SELECT on a second controller, then picks a body with LEFT / RIGHT
 and confirms with A / START (B / BACK backs out). The game waits while they choose.
 
@@ -176,7 +185,8 @@ you know.
 Click **Allow** (on Windows, tick **Private networks**). Otherwise the game isn't visible to others.
 
 In a net game everyone has their own screen and camera, and the co-op leash is off. START / ENTER opens
-your menu (inventory), but the game keeps running for everyone while it's open. ESC leaves the net game.
+your menu (inventory), but the game keeps running for everyone while it's open. ESC opens the pause menu, where
+**Leave Net Game** takes you out (it asks twice).
 If the host leaves, the game ends for everyone. The host runs the game, so the host's computer and
 connection matter most. Each guest uses about 30-60 KB/s.
 

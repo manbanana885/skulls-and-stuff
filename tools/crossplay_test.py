@@ -72,10 +72,8 @@ def run_role(role, game_dir, out):
             step()
         res["guest_ready"] = any(gu.ready for gu in g.net.guests)
         res["guest_demand"] = [gu.demand for gu in g.net.guests]
-        res["session_mode"] = g.net.session_mode()
         bot.pressed = {"a"}
         step()
-        res["sim"] = perf.sim
         res["enemies"] = len(g.world.enemies) if g.world else 0
         t0 = time.time()
         track = []                            # where the host has the guest's player, on the shared wall clock
@@ -180,8 +178,7 @@ def main_():
     check(h.get("tile_w") == 128 and gst.get("tile_w") == 64, "PC draws 128-px tiles, the Pi edition 64-px (%s / %s)"
           % (h.get("tile_w"), gst.get("tile_w")))
     check(gst.get("joined"), "the Pi edition joins the PC's game")
-    check(h.get("guest_demand") == ["low"] and h.get("session_mode") == "low" and h.get("sim") == "low",
-          "the Pi's LOW setting brings the whole session to LOW")
+    check(h.get("guest_demand") == ["low"], "the host sees the Pi is on LOW (it only changes the Pi's own graphics)")
     check(gst.get("got_world"), "the Pi receives the world and plays")
     check(gst.get("moved", 0) > 2, "the Pi player walks (%.1f tiles in 6 s)" % gst.get("moved", 0))
     check(gst.get("enemies_seen", 0) > 0, "the Pi sees the host's monsters (%s)" % gst.get("enemies_seen"))

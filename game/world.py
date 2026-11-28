@@ -655,11 +655,10 @@ class Enemy:
         self.cat = DM.category(kind)
         st = STATS[kind]
         self.st = st
-        dm = perf.S()                  # demand mode: fewer monsters on LOW / MID, so each is tougher and angrier
-        self.hp = st["hp"] * (1 + 0.15 * (depth - 1)) * dm["hp"]
+        self.hp = st["hp"] * (1 + 0.15 * (depth - 1))
         # deeper sectors breed meaner monsters: quicker attacks (cooldowns run faster), quicker feet, sharper senses
-        self.aggro = min(1.65, 1 + 0.07 * (depth - 1)) + dm["aggro"]
-        self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1)) * dm["speed"]
+        self.aggro = min(1.65, 1 + 0.07 * (depth - 1))
+        self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1))
         self.r = st["r"]
         self.blood = GIB_SETS[kind][1]
         self.x, self.y = x, y
@@ -1480,11 +1479,11 @@ class Enemy:
 
 
 STATION_HP = {"carcass": 40, "grave": 45, "vat": 50, "fabricator": 60, "hellgate": 55, "nest": 35}
-ENEMY_CAP = 260               # stations and off-screen restocking stop adding monsters past this many (x the demand mode)
+ENEMY_CAP = 260               # stations and off-screen restocking stop adding monsters past this many
 
 
 def enemy_cap():
-    return int(ENEMY_CAP * perf.S()["count"])
+    return ENEMY_CAP
 TRICKLE_RANGE = 16.0          # restocking only happens this far (tiles) past a room's edge from every player
 
 
@@ -1502,7 +1501,7 @@ class Spawner:
         self.t = rnd.random() * 4
         self.children = 0             # live brood (kill_enemy counts them down)
         self.made = 0
-        self.limit = max(2, round(min(10, 4 + depth // 2) * perf.S()["count"]))
+        self.limit = max(2, min(10, 4 + depth // 2))
         self.alive = True
         self.r = 0.45
         self.room = -1
