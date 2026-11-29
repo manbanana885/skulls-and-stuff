@@ -11,9 +11,13 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
   hell-gate (demons) or a nest (spiders, snakes, scorpions). Rooms you haven't cleared slowly restock while
   you're far away
 - Procedural guns (30+ archetypes x brands x rarities x mods) and power-ups, including heavy weapons
-  (chaingun, railgun, barrage missile launcher, storm coil) that slow you down but hit much harder, a cluster
+  (chaingun, railgun, barrage missile launcher, storm coil; the coil guns never miss, so they hit softer and are rare) that slow you down but hit much harder, a cluster
   bomb launcher and chemical jets (napalm / cryo / rad-waste) that leave hazardous puddles
-- 23 manufacturers and eleven rarity tiers, up to Mythical, Demonic, Eldritch and Sacred guns with their own
+- You start with a plain Facility Issue carbine and pistol: no brand effect, standard ammo, no mods
+- 31 manufacturers, each changing every gun it makes, and eleven rarity tiers. Each tier gets more rolls (Common
+  none, Uncommon 1, Rare 2, Epic 3 ...); slug shells and Penetrating / Expanding ammo are rolls too, so they only
+  come on Uncommon and better guns. Brand and module cards say whether a reload is faster or slower.
+  Up to Mythical, Demonic, Eldritch and Sacred guns with their own up to Mythical, Demonic, Eldritch and Sacred guns with their own
   effects (run `run_loot_test.bat` to get only the six rarest tiers). Eldritch guns favour double / triple shots,
   homing and radioactive or corrosive spatter
 - Of the Void, the rarest tier: revolvers, grenade launchers and tactical nukes whose every impact opens a black
@@ -23,7 +27,10 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
   rounds embers. Some Sacred guns smite what they hit with a pillar of light or a lightning strike, and some
   Demonic guns with a pillar of hellfire
 - Chaos: every shot from a Chaos gun takes a different damage type from the last, with that type's side effect
-- Modules with rolled stats, 4 equipped (one per D-pad direction) plus an 8-slot backpack, managed from the
+- Modules with rolled stats and traits (Uncommon 1, Rare 2, Epic 3 ... like a gun's mods): Overclocked, Amplified,
+  Extended, Rapid-Cycle, Reinforced, Incendiary, Shocking, Siphon, plus Twin Saws, Spiked and Reflective shields,
+  Triage medbots, Twin-Linked / Seeker / Explosive-round drones and turrets, Cluster grenades and Self-Repair turrets.
+  Modules scale like guns: +20% a sector and the same tier multipliers. 4 equipped (one per D-pad direction) plus an 8-slot backpack, managed from the
   pause menu: buzzsaw orbiter, arc shield, forward shield, rear guard, medbot, gun drone, jump jets, decoys,
   grenades (shrapnel, hex, nuke, incendiary, cryo, corrosive), carryable barrels and more
 - 17 module makers, each leaning its modules' power, speed, reach, recharge or stamina
@@ -39,14 +46,17 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
   burning and poison now tick on you until they wear off
 - Damage types (Kinetic, Explosive, Fire, Chemical, Cryo, Radiation, Electrical) against enemy categories
   (Undead, Robot, Demon, Construct, Mutant): bring the right gun. Kinetic guns can roll Penetrating Core or
-  Expanding rounds; optional colour-coded damage numbers ([Q / Y] on the title or pause screen)
-- Three playable bodies, picked on the title screen: Skelebot (undead, balanced), CanBot (robot drum on tank
+  Expanding rounds; optional colour-coded damage numbers (Settings, or Q / Y on the pause screen)
+- Three playable bodies, picked on the Local Play page: Skelebot (undead, balanced), CanBot (robot drum on tank
   treads, +20% integrity / -20% speed) and Super Mutant (mutant, +20% speed / -20% integrity)
 - Deployable MG and mortar turret modules (F / B) that draw monsters, take damage, and go up like a tactical nuke
 - Explosive barrels in four kinds: red (fire + burning ground), green (toxic gas + acid), yellow (radiation
   fallout) and orange (shrapnel) - they hurt monsters and you alike, and chain off each other. Pick one up
   with E / A and put it down somewhere better
 - Drop-in local co-op for 2 players, and net play for up to 4 across Windows, Mac and Linux
+- Every launch opens on a new, randomly written escape story: you're a facility's experiment that woke up and
+  wants out (who built you, what you are, who's hunting you all change). The menus sit over real generated
+  sectors, shown like a security-camera feed that cuts to a new biome every few seconds
 
 ## How to play (Windows, no Python experience needed)
 
@@ -75,7 +85,8 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
      right-click it, choose **Open**, then **Open** again.
    - **Linux:** in a terminal in the game folder, run `bash install.sh`.
 
-   It needs Python 3.10 or newer. If you don't have it, the setup tells you where to get it. On a Mac,
+   It needs Python 3.10 or newer (tested on 3.13 and 3.15; on Windows the setup installs Python 3.15 for you if
+   you have none). If you don't have it, the setup tells you where to get it. On a Mac,
    use the installer from [python.org/downloads](https://www.python.org/downloads/). The setup keeps the
    game's libraries in a `.venv` folder inside the game folder, so nothing else on your computer changes.
 3. **Play.** Double-click **`run_game.command`** (Mac), or run `bash run_game.sh` (Linux).
@@ -107,11 +118,23 @@ WASD + mouse, or a gamepad (left stick move, right stick aim, RT fire). Q / Y sw
 (with Jump Jets equipped). Aiming with the mouse shows a red crosshair; it (and the normal pointer on menus)
 hides after 5 seconds without mouse movement.
 
-- **Demand mode: R / X on the title screen** cycles HIGH / MID / LOW. Lower modes put fewer monsters on the
-  map to go easy on slower machines, and make up for it: MID has about 3/4 of the monsters with 1.4x health,
-  LOW about half with 2x health, and both make them quicker and more aggressive. Lower modes also use fewer
-  particles. A Raspberry Pi starts on LOW, a PC on HIGH. In a net game the whole session runs at the lowest
-  mode anyone in it has (the lobby shows everyone's), so a Pi joining a PC game isn't buried in monsters.
+- **Menus:** the main menu has **Local Play** (pick your body, 2-player co-op), **Online Play** (host or join a
+  net game) and **Settings**. UP / DOWN choose, ENTER / A select, ESC / B back; the mouse works too.
+- **Settings:** demand mode, the demand / FPS readout, damage numbers, sound and music volume, fullscreen, and
+  whether the story plays at startup ("Tell me a new story" plays a fresh one any time). Everything is saved as
+  you change it. Settings are also on the pause menu.
+- **Demand mode (Settings)** steps HIGH / MID / LOW. It only changes the graphics: every mode has the same
+  monsters, with the same health and behaviour, so players on different modes can share a net game.
+  - HIGH: full-size sprites at full resolution, every particle and gib.
+  - MID: full-size sprites, about 70% of the particles and 60% of the gibs and weather (snow, ash, embers).
+  - LOW: half-size sprites drawn at 960 x 540 and stretched to the screen (about a third of the drawing work),
+    about 45% of the particles and a third of the gibs and weather.
+  - Particles, gibs and weather change straight away. The sprite size is set when the game starts, so switching
+    to or from LOW adds **RESTART NOW TO APPLY** under the setting (or it applies at the next launch).
+  - A Raspberry Pi starts on LOW, a PC on HIGH.
+- **To see what's running:** the window title names the mode and sprite size, and **F3** (or Settings > Show
+  demand / FPS) puts a readout in the corner: the mode, the sprite size and resolution actually in use, the
+  frame rate, update and draw times, and the particle / gib / monster counts.
 
 - **Pick up: E, or the bottom face button** (A on Xbox, B on a SNES-style pad). Takes whatever you're next to
   and facing: a gun, a module, a barrel, or your own deployed turret. A turret packs into the selected D-pad
@@ -122,6 +145,8 @@ hides after 5 seconds without mouse movement.
 
 ENTER / START pauses: the pause screen shows your two guns (E / A takes the
 highlighted one in hand) and your modules (arrows / D-pad to move, E / A to equip or unequip, R / X to drop).
+ESC opens the pause menu instead: **Resume, Gear & Backpack, Settings, Quit to Title** (Quit asks twice, since
+it ends the run). TAB / SELECT, or clicking the MENU bar, switches between the gear page and the menu.
 Player 2 joins any time by pressing BACK / SELECT on a second controller, then picks a body with LEFT / RIGHT
 and confirms with A / START (B / BACK backs out). The game waits while they choose.
 
@@ -130,14 +155,14 @@ and confirms with A / START (B / BACK backs out). The game waits while they choo
 Everyone needs the **same version** of the game. The easiest way is for everyone to download it from the
 same place at the same time. Windows, Mac and Linux players can play together.
 
-**Hosting:** on the title screen, choose **HOST NET GAME**. The lobby shows your **game name** (a random
+**Hosting:** on the main menu, choose **ONLINE PLAY**, then **HOST NET GAME**. The lobby shows your **game name** (a random
 one like `grim-otter-47`) and your address (for example `192.168.1.20`). The game name is the password, so
 only give it to the people you want in. Press TAB to type your own game name, or Y / Q for a new random one. Press **N** to set **your player
 name**: it's shown over your head and in everyone's lobby.
 Pick your body, wait for friends to show up, then press START / A to begin. Friends can also drop into a
 game that's already running.
 
-**Joining:** choose **JOIN NET GAME**.
+**Joining:** choose **ONLINE PLAY**, then **JOIN NET GAME**.
 - **Same network** (same Wi-Fi or router): the host's game appears in the list. Pick it and press A / ENTER.
 - **Over the internet:** type the host's address. The easiest and safest way is **Tailscale** (free):
   1. Everyone installs it from [tailscale.com/download](https://tailscale.com/download) and signs in (a Google or
@@ -168,7 +193,8 @@ you know.
 Click **Allow** (on Windows, tick **Private networks**). Otherwise the game isn't visible to others.
 
 In a net game everyone has their own screen and camera, and the co-op leash is off. START / ENTER opens
-your menu (inventory), but the game keeps running for everyone while it's open. ESC leaves the net game.
+your menu (inventory), but the game keeps running for everyone while it's open. ESC opens the pause menu, where
+**Leave Net Game** takes you out (it asks twice).
 If the host leaves, the game ends for everyone. The host runs the game, so the host's computer and
 connection matter most. Each guest uses about 30-60 KB/s.
 

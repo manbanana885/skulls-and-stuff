@@ -134,9 +134,9 @@ real = SU.makers_for
 wrong = 0
 for kind in [k for k in SU.KINDS if k != "barrel"]:
     for s in range(30):
-        m = SU.Support(kind, 1, 3, s)
+        m = SU.Support(kind, 0, 3, s)                # Common: no traits, so only the maker differs
         SU.makers_for = lambda k, r: []
-        base = SU.Support(kind, 1, 3, s)
+        base = SU.Support(kind, 0, 3, s)
         SU.makers_for = real
         for name, (lo, hi, _, _) in SU.KINDS[kind]["params"].items():
             q = SU.QUALITY.get(name) or ("reach" if name == "size" and kind in SU.SHIELDS | {"sawbot"} else None)

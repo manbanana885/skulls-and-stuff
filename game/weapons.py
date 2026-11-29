@@ -26,14 +26,15 @@ ARCH = {
     # drum-fed automatic shotgun: holds the trigger like an assault rifle, long reload when the drum runs dry
     "auto_shotgun": dict(label="Auto Shotgun", dmg=0.7, rate=4.2, spread=0.36, pellets=7, speed=16, life=0.42, mag=20,
                          reload=2.6, proj="pellet", kick=3.5, sound="shot_autoshotgun", color=(255, 185, 90), weight=4),
-    # break-action guns: every barrel goes off at once, then you crack it open and reload
-    "shotgun_2":    dict(label="Double-Barrel Shotgun", dmg=1.7, rate=3.0, spread=0.4, pellets=16, speed=16, life=0.42, mag=1,
+    # break-action guns: every barrel goes off at once, then you crack it open and reload - 0.75 s a barrel
+    # (pellet damage trimmed 15% in the rebalance: up close they still out-damage every non-heavy gun)
+    "shotgun_2":    dict(label="Double-Barrel Shotgun", dmg=1.45, rate=3.0, spread=0.4, pellets=16, speed=16, life=0.42, mag=1,
                          reload=1.5, proj="pellet", kick=9, sound="shot_boomstick", color=(255, 195, 95), weight=6, barrels=2),
-    "shotgun_3":    dict(label="Triple-Barrel Shotgun", dmg=1.75, rate=3.0, spread=0.44, pellets=24, speed=16, life=0.42, mag=1,
-                         reload=1.9, proj="pellet", kick=11, sound="shot_boomstick", color=(255, 190, 90), weight=4, barrels=3,
+    "shotgun_3":    dict(label="Triple-Barrel Shotgun", dmg=1.5, rate=3.0, spread=0.44, pellets=24, speed=16, life=0.42, mag=1,
+                         reload=2.25, proj="pellet", kick=11, sound="shot_boomstick", color=(255, 190, 90), weight=4, barrels=3,
                          heavy=0.94),
-    "shotgun_4":    dict(label="Quad-Barrel Shotgun", dmg=1.8, rate=3.0, spread=0.48, pellets=32, speed=16, life=0.42, mag=1,
-                         reload=2.3, proj="pellet", kick=13, sound="shot_boomstick", color=(255, 185, 85), weight=3, barrels=4,
+    "shotgun_4":    dict(label="Quad-Barrel Shotgun", dmg=1.53, rate=3.0, spread=0.48, pellets=32, speed=16, life=0.42, mag=1,
+                         reload=3.0, proj="pellet", kick=13, sound="shot_boomstick", color=(255, 185, 85), weight=3, barrels=4,
                          heavy=0.86),
     "carbine":      dict(label="Carbine", dmg=1.25, rate=8, spread=0.035, speed=20, mag=25, reload=1.2, proj="bullet",
                          kick=1.5, sound="shot", color=(120, 230, 255), weight=8),
@@ -73,12 +74,13 @@ ARCH = {
     "cluster":      dict(label="Cluster Launcher", dmg=9, rate=0.8, spread=0.03, speed=8, life=1.3, mag=4, reload=2.6, proj="grenade",
                          blast=1.6, cluster=(5, 9), kick=5, sound="shot_grenade", color=(255, 160, 60), weight=3),
     # coil guns: instant lightning that ricochets off walls and chains between monsters
-    "coil_pistol":  dict(label="Coil Pistol", dmg=1.9, rate=3.6, spread=0.04, speed=0, mag=12, reload=1.1, proj="arc",
-                         chain=2, bounce=1, arc_range=8.0, kick=1.0, sound="shot_coil", color=(150, 190, 255), heavy=1.2, weight=6),
-    "coil_rifle":   dict(label="Coil Rifle", dmg=1.2, rate=7, spread=0.05, speed=0, mag=28, reload=1.5, proj="arc",
-                         chain=3, bounce=2, arc_range=11.0, kick=1.2, sound="shot_coil", color=(140, 175, 255), weight=5),
-    "coil_heavy":   dict(label="Storm Coil", dmg=2.5, rate=5.5, spread=0.06, speed=0, mag=60, reload=2.8, proj="arc",
-                         chain=4, bounce=2, arc_range=13.0, kick=2.0, heavy=0.62, sound="shot_coil", color=(170, 150, 255), weight=3),
+    # (rebalanced down: they never miss - the bolt finds its own way - so they hit softer, chain less and drop rarely)
+    "coil_pistol":  dict(label="Coil Pistol", dmg=1.5, rate=3.2, spread=0.04, speed=0, mag=10, reload=1.3, proj="arc",
+                         chain=1, bounce=1, arc_range=7.0, kick=1.0, sound="shot_coil", color=(150, 190, 255), heavy=1.2, weight=2),
+    "coil_rifle":   dict(label="Coil Rifle", dmg=0.95, rate=6, spread=0.05, speed=0, mag=22, reload=1.8, proj="arc",
+                         chain=2, bounce=1, arc_range=9.0, kick=1.2, sound="shot_coil", color=(140, 175, 255), weight=1.5),
+    "coil_heavy":   dict(label="Storm Coil", dmg=1.7, rate=4.5, spread=0.06, speed=0, mag=36, reload=3.4, proj="arc",
+                         chain=3, bounce=1, arc_range=11.0, kick=2.0, heavy=0.62, sound="shot_coil", color=(170, 150, 255), weight=0.8),
     # microwave emitter: expanding rings that sweep a cone and cook everything in it
     "microwave":    dict(label="Microwave Emitter", dmg=2.6, rate=3.2, spread=0.0, speed=8.5, life=0.75, mag=18, reload=1.7,
                          proj="wave", pierce=99, cone=0.5, burn=0.5, kick=1.0, sound="shot_microwave", color=(235, 130, 255), weight=5),
@@ -178,23 +180,25 @@ def _brand(groups, color, blurb, mul=None, add=None, extra_mods=0, bias=None, ti
 # mul: stat multipliers; add: additive stat bonuses; extra_mods: +/- bonus mod slots; bias: mod key -> roll weight;
 # tier: minimum rarity that can carry the brand (LEGENDARY / MYTHICAL / ELDRITCH / SACRED brands are exclusive to those tiers)
 BRANDS = {
+    # --- the starting guns: no maker's touch at all (never rolled as loot)
+    "Facility Issue": _brand("all", (170, 175, 185), "standard issue, no modifications", weight=0.0, special="issue"),
     # --- the original six, now with real personalities
-    "Ossuary Arms": _brand("all", (215, 205, 180), "old reliable bone-and-steel", {"dmg": 1.35, "rate": 0.78}),
+    "Ossuary Arms": _brand("all", (215, 205, 180), "old reliable bone-and-steel", {"dmg": 1.35, "rate": 0.78}, weight=0.5),
     "Necrotek": _brand({"energy"}, (90, 230, 255), "corporate death-tech", {"rate": 1.55, "spread": 1.8, "dmg": 0.88},
                        bias={"rapid": 4, "shock": 4}),
     "Hexforge": _brand({"sidearm", "precision"}, (200, 120, 255), "witch-forged precision",
                        {"speed": 1.7, "spread": 0.35, "dmg": 1.15, "reload": 0.8}, bias={"precise": 4, "velocity": 4}),
-    "Marrow & Sons": _brand("all", (190, 150, 110), "family workshop, bottomless drums", {"mag": 2.0, "dmg": 0.82, "reload": 1.3},
-                            bias={"drum": 3}),
+    "Marrow & Sons": _brand("all", (190, 150, 110), "family workshop, bottomless drums", {"mag": 2.0, "dmg": 0.95, "reload": 1.15},
+                            bias={"drum": 3}, weight=0.5),
     "Cadaver Dynamics": _brand({"explosive", "heavy"}, (150, 170, 120), "military ordnance",
                                {"reload": 0.55, "mag": 1.5, "dmg": 0.92}, bias={"quick": 4, "drum": 2}),
     "Graveline": _brand({"precision"}, (170, 180, 200), "one shot, one grave", {"dmg": 1.6, "mag": 0.55, "rate": 0.85},
                         bias={"heavy": 3}),
     # --- new houses
-    "Rattlebone Surplus": _brand("all", (160, 140, 90), "junkyard guns, jury-rigged extras", {"dmg": 0.72, "mag": 1.4, "spread": 1.3},
-                                 extra_mods=1, weight=0.8),
+    "Rattlebone Surplus": _brand("all", (160, 140, 90), "junkyard guns, jury-rigged extras", {"dmg": 0.88, "mag": 1.4, "spread": 1.3},
+                                 extra_mods=1, weight=0.4),
     "Pyre & Ash Industrial": _brand({"sprayer", "explosive"}, (255, 120, 40), "arsonist chemists", {"dmg": 1.1},
-                                    add={"burn": 2.5}, bias={"incendiary": 8}),
+                                    add={"burn": 0.7}, bias={"incendiary": 8}),
     "Halcyon Biomech": _brand({"sprayer", "energy"}, (130, 230, 170), "clean-room bio-weapons", {"rate": 1.15},
                               add={"chill": 0.04, "gas": 3.0}, bias={"acid": 6, "cryo": 6}),
     "Gorewright Foundry": _brand({"heavy"}, (170, 60, 50), "crude, brutal, hits like a truck", {"dmg": 1.9, "rate": 0.7, "spread": 1.2},
@@ -211,6 +215,23 @@ BRANDS = {
                                     {"dmg": 1.3, "mag": 0.8, "reload": 1.2}, bias={"explosive": 3, "incendiary": 3}),
     "Sawtooth & Cleaver Co.": _brand({"exotic", "shotgun"}, (210, 210, 220), "butcher's engineering", {"dmg": 1.25},
                                      add={"pierce": 2, "bounce": 1}, bias={"ricochet": 5}),
+    # --- specialist houses (rebalance pass)
+    "Lazarus Field Medical": _brand({"sidearm", "energy"}, (235, 90, 110), "field medics who never stopped shooting",
+                                    {"dmg": 0.9}, add={"lifesteal": 2}, bias={"vampiric": 5}),
+    "Coldiron Cryogenics": _brand({"sprayer", "energy", "precision"}, (150, 220, 255), "the cold-storage division",
+                                  {"speed": 1.2}, add={"chill": 0.04}, bias={"cryo": 6}),
+    "Hound & Hollow Ordnance": _brand({"explosive"}, (200, 120, 70), "hunting shells that find their quarry",
+                                      {"blast": 1.4, "rate": 0.85}, add={"homing": 1}, bias={"seeking": 4}),
+    "Pale Rider Firearms": _brand({"sidearm", "shotgun"}, (225, 215, 190), "gunslinger's iron",
+                                  {"dmg": 1.25, "reload": 0.7, "mag": 0.75}, bias={"ricochet": 4}),
+    "Ninth Lantern Optics": _brand({"precision", "energy"}, (255, 230, 140), "glass ground in a lighthouse",
+                                   {"spread": 0.6}, add={"pierce": 1}, bias={"velocity": 4, "precise": 2}),
+    "Bellmaker Foundry": _brand({"shotgun", "explosive"}, (205, 165, 90), "every shot rings a bell",
+                                {"blast": 1.2}, add={"pellets": 1}, bias={"explosive": 5}),
+    "Wormcast Bio-Ordnance": _brand({"sprayer", "exotic"}, (160, 210, 60), "rounds that keep eating",
+                                    add={"acid": 1}, bias={"acid": 6}),
+    "Tesla & Tomb": _brand({"energy", "heavy"}, (120, 200, 255), "lightning in a coffin",
+                           {"rate": 1.25, "dmg": 0.85}, add={"shock": 1}, bias={"shock": 5}),
     # --- legendary-only houses
     "The Ninefold Choir": _brand("all", (255, 210, 120), "nine voices, one hymn of ruin", {"dmg": 1.4}, extra_mods=1, tier=LEGENDARY),
     "Asphodel Atelier": _brand({"sidearm", "precision"}, (255, 170, 200), "bespoke killing instruments",
@@ -237,6 +258,8 @@ def brands_for(arch, rarity):
     groups = GROUPS.get(arch, set())
     out = []
     for name, b in BRANDS.items():
+        if b["special"] == "issue":
+            continue                     # starting guns only
         if b["tier"] > rarity:
             continue
         if b["tier"] in (VOID, CHAOS) and b["tier"] != rarity:
@@ -260,14 +283,20 @@ def brand_summary(name):
     lab = {"dmg": "DMG", "rate": "RATE", "mag": "MAG", "reload": "RELOAD", "speed": "VELOCITY", "spread": "SPREAD", "blast": "BLAST"}
     parts = []
     for k, v in b["mul"].items():
-        parts.append("%+d%% %s" % (round((v - 1) * 100), lab.get(k, k.upper())))
+        if k == "reload":                 # a reload multiplier is a time: under 1 is faster
+            parts.append("%d%% %s RELOAD" % (round(abs(v - 1) * 100), "FASTER" if v < 1 else "SLOWER"))
+        else:
+            parts.append("%+d%% %s" % (round((v - 1) * 100), lab.get(k, k.upper())))
     for k, v in b["add"].items():
-        parts.append({"burn": "+BURN", "chill": "+CHILL", "gas": "+GAS", "pellets": "+%d PELLETS" % v, "shock": "+SHOCK",
-                      "chain": "+1 CHAIN (coil guns)", "pierce": "+%d PIERCE" % v, "bounce": "+BOUNCE"}.get(k, "+" + k.upper()))
+        parts.append({"burn": "+BURN", "chill": "+CHILL", "gas": "+GAS", "pellets": "+%d PELLET%s" % (v, "S" if v > 1 else ""),
+                      "shock": "+SHOCK", "chain": "+1 CHAIN (coil guns)", "pierce": "+%d PIERCE" % v, "bounce": "+BOUNCE",
+                      "lifesteal": "HEAL %d PER KILL" % v, "homing": "+HOMING", "acid": "+ACID PUDDLES"}.get(k, "+" + k.upper()))
     if b["extra_mods"]:
         parts.append("%+d MOD" % b["extra_mods"])
     if b["special"] == "light":
         parts.append("HALF WEIGHT")
+    if b["special"] == "issue":
+        parts.append("NO MODIFIERS")
     return "  ".join(parts)
 
 NO_PROJ_SPEED = {"beam", "arc"}
@@ -384,6 +413,9 @@ MODS = [
     _m("triple", "Triple-Linked", "Fires three parallel shots", _set_triple, lambda a: False),
     _m("irradiated", "Irradiated", "Hits leave radioactive puddles", _irradiate, lambda a: False),
 ]
+# the shell and ammo rolls: they take one of the gun's slots like a mod (never on a Common)
+SHELL_ROLL = dict(key="shell", adj="", desc="Slug shells", fn=lambda st: None, ok=lambda a: False, w=3.0)
+AMMO_ROLL = dict(key="ammo", adj="", desc="Special ammo", fn=lambda st: None, ok=lambda a: False, w=3.0)
 ELDRITCH_GIFTS = {"twin", "triple", "seeking", "acid", "irradiated"}
 MOD_BY_KEY = {m["key"]: m for m in MODS}
 
@@ -405,9 +437,13 @@ UNIQUE_NAMES = ["Bonesaw", "Marrowmaker", "Gravewhisper", "Last Rites", "The Oss
 
 
 class Weapon:
-    def __init__(self, arch, rarity=0, level=1, seed=None):
+    def __init__(self, arch, rarity=0, level=1, seed=None, plain=False, force_doom=False):
+        """plain: a starting gun - Common, Facility Issue, the archetype's base stats exactly, standard ammo, no mods."""
         rng = random.Random(seed)
         self.seed = seed
+        self.plain = plain
+        if plain:
+            rarity = 0
         self.arch = arch
         if rarity == VOID and arch not in VOID_ARCHS:
             rarity = SACRED                  # only a revolver, a grenade launcher or a tactical nuke can hold the void
@@ -418,25 +454,40 @@ class Weapon:
         st.update(ARCH[arch])
         st["dtype"] = DM.WEAPON_TYPE.get(arch, "kinetic")
         for k in ("dmg", "rate", "mag", "reload", "speed"):
-            st[k] *= rng.uniform(0.88, 1.12)
-        st["spread"] *= rng.uniform(0.8, 1.2)
+            st[k] *= 1.0 if plain else rng.uniform(0.88, 1.12)
+        st["spread"] *= 1.0 if plain else rng.uniform(0.8, 1.2)
         if st["cluster"]:
             st["cluster"] = rng.randint(*st["cluster"])
         if st["salvo"]:
             st["salvo"] = rng.randint(*st["salvo"])
             st["dmg"] *= (10.0 / st["salvo"]) ** 0.35     # small salvos hit a little harder per missile
-        self.shell = None
-        if is_shotgun(arch):
-            r_ = rng.random()
-            for shell, odds in SHELL_ODDS:
-                if r_ < odds:
-                    self.shell = shell
-                    _load_slugs(st, shell)
-                    break
-                r_ -= odds
-        options = brands_for(arch, rarity)
+        options = [("Facility Issue", 1.0)] if plain else brands_for(arch, rarity)
         self.brand = rng.choices([n for n, _ in options], weights=[w for _, w in options])[0]
         B = BRANDS[self.brand]
+        # the gun's rolls: ordinary mods, plus - on shotguns - a slug shell and - on bullet guns - a special ammo type.
+        # They all share the tier's slots (Common: none, so a Common is buckshot / standard ammo with no mods).
+        n_mods = 0 if plain else max(0, {LEGENDARY: 3, MYTHICAL: 4, DEMONIC: 4, ELDRITCH: 5, SACRED: 5, VOID: 3,
+                                          CHAOS: 4}.get(rarity, rarity) + (B["extra_mods"] if rarity else 0))
+        n_mods = min(n_mods, 6)
+        pool = [m for m in MODS if m["ok"](arch)]
+        if is_shotgun(arch):
+            pool.append(SHELL_ROLL)
+        if ARCH[arch]["proj"] in BULLETS:
+            pool.append(AMMO_ROLL)
+        picks = []
+        while pool and len(picks) < n_mods:        # weighted draw without replacement; brands lean toward their favourites
+            weights = [B["bias"].get(m["key"], 1.0) * m.get("w", 1.0) for m in pool]
+            m = rng.choices(pool, weights=weights)[0]
+            pool.remove(m)
+            if m is SHELL_ROLL and AMMO_ROLL in pool:
+                pool.remove(AMMO_ROLL)                     # a slug's ammo type comes with the shell
+            if m is AMMO_ROLL and SHELL_ROLL in pool:
+                pool.remove(SHELL_ROLL)
+            picks.append(m)
+        self.shell = None
+        if SHELL_ROLL in picks:
+            self.shell = rng.choices([k for k, _ in SHELL_ODDS], weights=[w for _, w in SHELL_ODDS])[0]
+            _load_slugs(st, self.shell)
         for k, v in B["mul"].items():
             st[k] *= v
         for k, v in B["add"].items():
@@ -446,32 +497,23 @@ class Weapon:
                 v *= max(1, st["barrels"])        # choked barrels: every barrel gets the extra shot
             if k == "chain" and not st["chain"]:
                 continue
+            if k == "shock" and st["proj"] == "arc":
+                continue                          # coil guns already chain; no extra arcs on top
             if k == "bounce" and st["proj"] not in ("bullet", "pellet", "bolt", "slug", "plasma", "saw", "arc"):
                 continue
             st[k] += v
         if B["special"] == "light" and st["heavy"] < 1.0:
             st["heavy"] = 1.0 - (1.0 - st["heavy"]) * 0.5
-        # bullet guns always roll an ammo type: standard 50%, Penetrating Core 25%, Expanding 25%
+        # ammo: Penetrating Core or Expanding when rolled (Graveline leans to Penetrating), or what a slug shell carries
         self.ammo_type = None
-        if self.shell:                               # a slug's ammo type comes with the shell
+        if self.shell:
             self.ammo_type = SHELLS[self.shell]["ammo"]
+        elif AMMO_ROLL in picks:
+            pen_w = 0.5 * (2.0 if self.brand == "Graveline" else 1.0)
+            self.ammo_type = "pen" if rng.random() < pen_w / (pen_w + 0.5) else "exp"
+        if self.ammo_type:
             MOD_BY_KEY["penetrating" if self.ammo_type == "pen" else "expanding"]["fn"](st)
-        elif ARCH[arch]["proj"] in BULLETS:
-            r_ = rng.random()
-            pen_w = 0.25 * (2.0 if self.brand == "Graveline" else 1.0)
-            self.ammo_type = "pen" if r_ < pen_w else ("exp" if r_ < pen_w + 0.25 else None)
-            if self.ammo_type:
-                MOD_BY_KEY["penetrating" if self.ammo_type == "pen" else "expanding"]["fn"](st)
-        pool = [m for m in MODS if m["ok"](arch)]
-        n_mods = max(0, {LEGENDARY: 3, MYTHICAL: 4, DEMONIC: 4, ELDRITCH: 5, SACRED: 5, VOID: 3, CHAOS: 4}.get(rarity, rarity)
-                     + B["extra_mods"])
-        n_mods = min(n_mods, 6)
-        self.mods = []
-        while pool and len(self.mods) < n_mods:        # weighted draw without replacement; brands lean toward their favourites
-            weights = [B["bias"].get(m["key"], 1.0) for m in pool]
-            m = rng.choices(pool, weights=weights)[0]
-            pool.remove(m)
-            self.mods.append(m)
+        self.mods = [m for m in picks if m is not SHELL_ROLL and m is not AMMO_ROLL]
         if rarity == DEMONIC and rng.random() < 0.9 and not any(m["key"] == "incendiary" for m in self.mods):
             inc = MOD_BY_KEY["incendiary"]                      # demonic guns almost always burn
             if self.mods:
@@ -521,13 +563,15 @@ class Weapon:
         self.doom = False
         if rarity == VOID and arch == "tac_nuke":
             drng = random.Random(("doom", seed if seed is not None else rng.random()).__repr__())
-            if drng.random() < DOOM_ODDS:
+            if drng.random() < DOOM_ODDS or force_doom:
                 self.doom = st["doom"] = True
                 st["void"] = DOOM_PULL
                 self.name = '"%s"' % DOOM_NAME
         self.ammo = st["mag"]
         self.reload_t = 0.0
         self.cd = 0.0
+        self.void_armed = True               # Void revolver: its next round opens a black hole (see World.fire_weapon)
+        self.inf_shots = 0
 
     # ---- derived info
     @property
@@ -589,7 +633,7 @@ class Weapon:
         if st["saw_bounces"]:
             per_shot *= 2.5
         if st["chain"]:       # chain jumps (each keeps 65%), assuming a pack is there about 60% of the time
-            per_shot *= 1 + 0.6 * sum(0.65 ** (i + 1) for i in range(st["chain"]))
+            per_shot *= 1 + 0.6 * sum(0.55 ** (i + 1) for i in range(st["chain"]))
         if st["cluster"]:
             per_shot *= 1 + st["cluster"] * 0.45
         if st["proj"] == "wave":
@@ -619,6 +663,7 @@ class Weapon:
             self.reload_t -= dt
             if self.reload_t <= 0:
                 self.ammo = self.st["mag"]
+                self.void_armed = True            # Void revolver: the first round after a reload opens a black hole
                 return "reloaded"
         return None
 
@@ -645,6 +690,16 @@ def roll_rarity(rng, level, bonus=0):
         if r <= 0:
             return min(CHAOS, i)
     return 0
+
+
+def doom(level=1):
+    """DOOM, DOOOOM?: the one-of-a-kind Void tactical nuke, made to order (the loot test hands you one first)."""
+    return Weapon("tac_nuke", VOID, level, random.randrange(1 << 30), force_doom=True)
+
+
+def starting(arch):
+    """A starting gun: no brand effect, no stat rolls, standard ammo, no mods."""
+    return Weapon(arch, 0, 1, random.randrange(1 << 30), plain=True)
 
 
 def generate(level, rng=None, bonus=0, arch=None, rarity=None):

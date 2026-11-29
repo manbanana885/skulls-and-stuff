@@ -141,7 +141,7 @@ KINDS = {
         "rebuild": (25.0, 10.0, "REBUILD", "%.0fs"),
     }),
     "grenade": dict(label="Grenade", color=(255, 170, 60), weight=8, params={
-        "dmg":      (10, 100, "DMG", "%.0f"),
+        "dmg":      (20, 80, "DMG", "%.0f"),
         "radius":   (1.6, 2.8, "BLAST", "%.1f m"),
         "cooldown": (20.0, 5.0, "COOLDOWN", "%.0fs"),
     }),
@@ -282,6 +282,64 @@ MAKERS = {
 }
 ARC_MAX = 2.8                          # no shield wraps more than ~160 degrees
 
+# ---------------------------------------------------------------- scaling (matches the guns)
+LEVEL_STEP = 0.2                       # +20% per sector on damage / healing / blocks / armour, like a gun's level
+POWER_STATS = {"dmg", "dps", "drain", "burn"}       # take the guns' full tier multiplier
+SOFT_STATS = {"heal", "capacity", "hp"}             # take its square root (blocks and armour would run away otherwise)
+
+
+def tier_mult(rarity):
+    """The guns' tier damage multiplier (weapons.Weapon), so an Epic module sits where an Epic gun does."""
+    return (1 + 0.07 * rarity) * {WP.LEGENDARY: 1.35, WP.MYTHICAL: 1.7, WP.DEMONIC: 1.85, WP.ELDRITCH: 2.0,
+                                  WP.SACRED: 2.4}.get(rarity, 1.0)
+
+
+# ---------------------------------------------------------------- traits: a module's rolls, by tier like a gun's mods
+TRAIT_SLOTS = {0: 0, 1: 1, 2: 2, 3: 3, 4: 3, 5: 4, 6: 4, 7: 5, 8: 5}
+DAMAGERS = {"sawbot", "gunbot", "mgturret", "mortar", "grenade"}
+
+
+def _trait(name, desc, lean=None, kinds=None):
+    return dict(name=name, desc=desc, lean=lean or {}, kinds=kinds)
+
+
+TRAITS = {
+    # general: lift one quality (only offered when the module has that quality)
+    "overclocked": _trait("Overclocked", "+30% speed", {"speed": 1.3}),
+    "amplified": _trait("Amplified", "+30% power", {"power": 1.3}),
+    "extended": _trait("Extended", "+25% reach", {"reach": 1.25}),
+    "rapid": _trait("Rapid-Cycle", "30% faster recharge", {"recharge": 1.3}),
+    "reinforced": _trait("Reinforced", "+40% stamina", {"stamina": 1.4}),
+    # what its hits do
+    "incendiary": _trait("Incendiary", "Its hits set monsters ablaze", kinds=DAMAGERS),
+    "shocking": _trait("Shocking", "Its hits arc to nearby monsters", kinds=DAMAGERS),
+    "siphon": _trait("Siphon", "Heals you for 5% of the damage it deals", kinds=DAMAGERS),
+    # one-of-a-kind behaviours
+    "twin_saw": _trait("Twin Saws", "A second blade orbits opposite the first", kinds={"sawbot"}),
+    "spiked": _trait("Spiked", "Every block jolts the monsters near it", kinds=SHIELDS),
+    "reflective": _trait("Reflective", "Blocked bullets fly back at monsters", kinds=SHIELDS),
+    "triage": _trait("Triage", "Heals twice as fast below 35% integrity", kinds={"medbot"}),
+    "twin_link": _trait("Twin-Linked", "Fires two shots at once", kinds={"gunbot"}),
+    "seeker": _trait("Seeker Rounds", "Its bullets home in", kinds={"gunbot", "mgturret"}),
+    "explosive": _trait("Explosive Rounds", "Its bullets burst on impact", kinds={"gunbot", "mgturret"}),
+    "cluster": _trait("Cluster", "Bursts into six bomblets", kinds={"grenade"}),
+    "self_repair": _trait("Self-Repair", "Deployed, it repairs 3% of its armour a second", kinds=TURRETS),
+}
+
+
+def traits_for(kind):
+    if kind in CONSUMED:
+        return []
+    has = qualities_of(kind)
+    out = []
+    for key, t in TRAITS.items():
+        if t["kinds"] is not None:
+            if kind in t["kinds"]:
+                out.append(key)
+        elif all(q in has for q in t["lean"]):
+            out.append(key)
+    return out
+
 
 def makers_for(kind, rarity):
     lines = LINES.get(kind)
@@ -341,13 +399,14 @@ class Support:
         K = KINDS[kind]
         self.p = {}
         rolls = {}
-        lv = 1 + 0.15 * (level - 1)
+        lv = self.lv = 1 + LEVEL_STEP * (level - 1)
+        tm = tier_mult(rarity)
         for name, (lo, hi, _, _) in K["params"].items():
             u = 1 - (1 - rng.random()) ** (1 + 0.45 * rarity)       # rarity pushes rolls toward the good end
             rolls[name] = u
             v = lo + (hi - lo) * u
             if name in SCALED and (kind, name) not in NOT_SCALED:
-                v *= lv
+                v *= lv * (tm if name in POWER_STATS else (tm ** 0.5 if name in SOFT_STATS else 1.0))
             if name in INT:
                 v = int(round(v)) if name != "trigger" else int(v)
             self.p[name] = v
@@ -358,19 +417,20 @@ class Support:
         if self.maker:
             M_ = MAKERS[self.maker]
             self.lean = {q: round(rng.uniform(0.75, 1.35), 2) for q in QUALITY_LABEL} if M_["wild"] else dict(M_["lean"])
-            for name, (lo, hi, _, _) in K["params"].items():
-                q = QUALITY.get(name)
-                if name == "size" and kind in SHIELDS | {"sawbot"}:
-                    q = "reach"
-                f = self.lean.get(q, 1.0) if q else 1.0
-                if f == 1.0:
-                    continue
-                v = self.p[name] * f if hi >= lo else self.p[name] / f
-                if name in INT:
-                    v = max(1, int(round(v)))
-                self.p[name] = v
-            if "arc" in self.p:
-                self.p["arc"] = min(ARC_MAX, self.p["arc"])
+            self.apply_lean(self.lean)
+        # traits: Uncommon 1, Rare 2, Epic 3 ... drawn without repeats from what suits this module
+        self.traits = []
+        pool = traits_for(kind)
+        for _ in range(TRAIT_SLOTS.get(rarity, 0)):
+            if not pool:
+                break
+            key = rng.choice(pool)
+            pool.remove(key)
+            self.traits.append(key)
+            if TRAITS[key]["lean"]:
+                self.apply_lean(TRAITS[key]["lean"])
+        if "arc" in self.p:
+            self.p["arc"] = min(ARC_MAX, self.p["arc"])
         self.p.setdefault("size", 1.0)
         self.p["capacity"] = int(round(self.p.get("capacity", 0)))
         self.elem = rng.choice(ELEMENTS[kind]) if kind in ELEMENTS else None
@@ -418,6 +478,51 @@ class Support:
         self.deployed = None       # turret modules: the Turret in the world, or None while packed
         self.armor = self.p.get("hp", 0)
         self.rebuild_t = 0.0
+
+    def apply_lean(self, lean):
+        """Scale the numbers by quality: x1.25 reach = 25% better, whichever way "better" points for that number."""
+        for name, (lo, hi, _, _) in KINDS[self.kind]["params"].items():
+            q = QUALITY.get(name)
+            if name == "size" and self.kind in SHIELDS | {"sawbot"}:
+                q = "reach"
+            f = lean.get(q, 1.0) if q else 1.0
+            if f == 1.0:
+                continue
+            v = self.p[name] * f if hi >= lo else self.p[name] / f
+            if name in INT:
+                v = max(1, int(round(v)))
+            self.p[name] = v
+
+    def has(self, trait):
+        return trait in getattr(self, "traits", ())
+
+    def trait_lines(self):
+        return [(TRAITS[k]["name"], TRAITS[k]["desc"]) for k in getattr(self, "traits", ())]
+
+    def hit_fx(self, pl, dtype):
+        """The side-effects dict for w.hit_enemy from this module's traits."""
+        fx = {"dtype": dtype}
+        if self.has("incendiary"):
+            fx["burn"] = 1.2 * self.lv
+        if self.has("shocking"):
+            fx["shock"] = 1
+        if self.has("siphon"):
+            fx["tier_leech"] = 0.05
+        return fx
+
+    def proj_fx(self, pr, pl):
+        """Load a projectile this module fires with its traits."""
+        if self.has("incendiary"):
+            pr.burn = 1.7 * self.lv * pl.dmg_mult()
+        if self.has("shocking"):
+            pr.shock = 1
+        if self.has("siphon"):
+            pr.tier_leech = 0.05
+        if self.has("seeker"):
+            pr.homing = 1
+        if self.has("explosive"):
+            pr.blast = max(pr.blast, 0.6)
+        return pr
 
     # ---- info
     @property
@@ -576,29 +681,35 @@ class Support:
         r = self.radius()
         self.x = pl.x + math.cos(self.ang) * r
         self.y = pl.y + math.sin(self.ang) * r
+        self.x2, self.y2 = (2 * pl.x - self.x, 2 * pl.y - self.y) if self.has("twin_saw") else (None, None)
+        self.saw_hits(w, pl, self.x, self.y, self.ang, dt)
+        if self.x2 is not None:
+            self.saw_hits(w, pl, self.x2, self.y2, self.ang + math.pi, 0.0)
+
+    def saw_hits(self, w, pl, sx, sy, ang, dt):
         self.z = 0.55 + math.sin(self.t * 5) * 0.04
         for k in list(self.hit_cd):
             self.hit_cd[k] -= dt
             if self.hit_cd[k] <= 0:
                 del self.hit_cd[k]
         hr = 0.42 * self.p["size"]          # matches the drawn blade
-        tvx, tvy = -math.sin(self.ang) * 8, math.cos(self.ang) * 8
-        for e in targets(w, self.x, self.y, hr + 1.2):
-            if id(e) in self.hit_cd or math.hypot(e.x - self.x, e.y - self.y) > hr + e.r:
+        tvx, tvy = -math.sin(ang) * 8, math.cos(ang) * 8
+        for e in targets(w, sx, sy, hr + 1.2):
+            if id(e) in self.hit_cd or math.hypot(e.x - sx, e.y - sy) > hr + e.r:
                 continue
             self.hit_cd[id(e)] = 0.28
             w._shooter = pl
-            w.hit_enemy(e, self.p["dmg"] * pl.dmg_mult(), tvx, tvy, {"dtype": "kinetic"})
+            w.hit_enemy(e, self.p["dmg"] * pl.dmg_mult(), tvx, tvy, self.hit_fx(pl, "kinetic"))
             self.flash = 0.06
             from world import Particle
             for _ in range(5):
-                a = self.ang + math.pi / 2 + random.uniform(-0.7, 0.7)
+                a = ang + math.pi / 2 + random.uniform(-0.7, 0.7)
                 s = random.uniform(3, 6)
-                w.add(Particle("spark", self.x, self.y, self.z, math.cos(a) * s, math.sin(a) * s, random.uniform(1, 3), 0.25,
+                w.add(Particle("spark", sx, sy, self.z, math.cos(a) * s, math.sin(a) * s, random.uniform(1, 3), 0.25,
                                (255, 220, 140), 2))
             if self.snd_t <= 0:
                 self.snd_t = 0.12
-                w.snd("saw_bounce", self.x, self.y, 0.45)
+                w.snd("saw_bounce", sx, sy, 0.45)
 
     def update_shield_front(self, w, dt, pl):
         self.update_shield(w, dt, pl)
@@ -644,10 +755,25 @@ class Support:
             w.blocked.add(id(b))
             if b.blast:
                 w.explode(b.x, b.y, b.blast * 0.6, 0, KINDS[self.kind]["color"], hurt_player=False, quiet=True, small=True)
+            self.block_traits(w, pl, b)
             # big hits cost more: about one block per 10 damage, and anything that explodes at least two
             self.absorb(w, pl, b.x, b.y, cost=max(2 if b.blast else 1, int(round(b.dmg / 10))))
             if self.down > 0:
                 break
+
+    def block_traits(self, w, pl, b):
+        """Spiked: a jolt to the monsters near the block.  Reflective: a blocked bullet comes back as yours."""
+        if self.has("spiked"):
+            w._shooter = pl
+            for e in targets(w, b.x, b.y, 1.8)[:3]:
+                w.hit_enemy(e, 4 * self.lv * pl.dmg_mult(), e.x - pl.x, e.y - pl.y, {"dtype": "electrical", "shock": 1})
+        if self.has("reflective") and not b.blast:
+            from world import Proj
+            spd = math.hypot(b.vx, b.vy) or 10.0
+            pr = Proj("bullet", b.x, b.y, max(0.5, b.z), -b.vx / spd * 18, -b.vy / spd * 18, b.dmg * pl.dmg_mult(),
+                      life=0.9, color=KINDS[self.kind]["color"])
+            pr.owner = pl
+            w.projs.append(pr)
 
     def update_medbot(self, w, dt, pl):
         ax, ay = pl.aim
@@ -663,7 +789,8 @@ class Support:
         d = math.hypot(pl.x - self.x, pl.y - self.y)
         self.healing = pl.alive and pl.hp < pl.max_hp and d < self.p["reach"]
         if self.healing:
-            pl.hp = min(pl.max_hp, pl.hp + self.p["heal"] * dt)
+            triage = 2.0 if self.has("triage") and pl.hp < pl.max_hp * 0.35 else 1.0
+            pl.hp = min(pl.max_hp, pl.hp + self.p["heal"] * triage * dt)
             if random.random() < dt * 4:
                 from world import Particle
                 w.add(Particle("glow", pl.x + random.uniform(-0.25, 0.25), pl.y + random.uniform(-0.25, 0.25), 0.9, 0, 0,
@@ -697,10 +824,11 @@ class Support:
             c, s = math.cos(a), math.sin(a)
             vx, vy = dx / d * c - dy / d * s, dx / d * s + dy / d * c
             spd = 20.0
-            pr = Proj("bullet", self.x + vx * 0.25, self.y + vy * 0.25, self.z - 0.1, vx * spd, vy * spd,
-                      self.p["dmg"] * pl.dmg_mult(), life=self.p["range"] / spd + 0.1, color=(255, 150, 110))
-            pr.owner = pl
-            w.projs.append(pr)
+            for lane in ((-0.09, 0.09) if self.has("twin_link") else (0.0,)):
+                pr = Proj("bullet", self.x + vx * 0.25 + vy * lane, self.y + vy * 0.25 - vx * lane, self.z - 0.1, vx * spd, vy * spd,
+                          self.p["dmg"] * pl.dmg_mult(), life=self.p["range"] / spd + 0.1, color=(255, 150, 110))
+                pr.owner = pl
+                w.projs.append(self.proj_fx(pr, pl))
             self.muzzle = 0.05
             w.add(Particle("spark", self.x + vx * 0.3, self.y + vy * 0.3, self.z - 0.1, vx * 4, vy * 4, 0.5, 0.1, (255, 190, 140), 2))
             w.snd("shot_smg", self.x, self.y, 0.35)
@@ -1020,6 +1148,7 @@ class Support:
             if self.stow_t >= off.st["reload"] * self.p["stow"]:
                 self.stow_t = 0.0
                 off.ammo = off.st["mag"]
+                off.void_armed = True            # a stowed reload is a reload (Void revolver re-arms)
                 self.flash = 0.15
         else:
             self.stow_t = 0.0
@@ -1198,6 +1327,9 @@ class Support:
         pr.effect = "gmod:" + self.elem
         pr.dtype = self.dtype() or "explosive"
         pr.owner = pl
+        self.proj_fx(pr, pl)
+        if self.has("cluster"):
+            pr.bomblets, pr.cone = True, 6
         w.projs.append(pr)
         self.cd = self.p["cooldown"] * (1.4 if self.elem == "nuke" else 1.0)
         w.snd("shot_grenade", pl.x, pl.y, 0.7)
@@ -1250,6 +1382,8 @@ class Turret:
         self.muzzle = max(0.0, self.muzzle - dt)
         self.cd -= dt
         p = self.mod.p
+        if self.mod.has("self_repair") and self.hp < self.max_hp:
+            self.hp = min(self.max_hp, self.hp + self.max_hp * 0.03 * dt)
         mortar = self.kind == "mortar"
         tg = self.target
         ok = lambda e: (mortar and math.hypot(e.x - self.x, e.y - self.y) > 2.0) or (not mortar and los(w.level, self.x, self.y, e.x, e.y))
@@ -1276,7 +1410,7 @@ class Turret:
                       color=(255, 170, 60), r=0.15, blast=p["blast"], vz=vz)
             pr.owner = pl
             pr.dtype = "explosive"
-            w.projs.append(pr)
+            w.projs.append(self.mod.proj_fx(pr, pl))
             w.warnings.append([tg.x, tg.y, p["blast"] * 0.6, T, T, (255, 170, 60)])
             w.snd("shot_grenade", self.x, self.y, 0.7)
             for _ in range(6):
@@ -1292,7 +1426,7 @@ class Turret:
             pr = Proj("bullet", self.x + vx * 0.5 - vy * side, self.y + vy * 0.5 + vx * side, 0.55, vx * 22, vy * 22, dmg,
                       life=p["range"] / 22 + 0.1, color=(255, 210, 130))
             pr.owner = pl
-            w.projs.append(pr)
+            w.projs.append(self.mod.proj_fx(pr, pl))
             w.snd("shot_smg", self.x, self.y, 0.4)
         self.muzzle = 0.06
 

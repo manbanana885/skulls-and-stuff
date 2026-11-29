@@ -2,6 +2,7 @@
 import os
 import sys
 import math
+import time
 import json
 import random
 import pygame
@@ -13,6 +14,7 @@ from world import World, Particle  # noqa: E402
 import characters as CH  # noqa: E402
 import weapons as WP  # noqa: E402
 import perf  # noqa: E402
+import story as STORY  # noqa: E402
 import support as SU  # noqa: E402
 from biomes import BIOMES, biome_for  # noqa: E402
 from bosses import eel_points  # noqa: E402
@@ -173,6 +175,7 @@ class Input:
         self.edge("deploy", bool(bb or rb) or keys[pygame.K_f])
         self.edge("interact", bool(a) or keys[pygame.K_e])
         self.edge("back", bool(back))
+        self.edge("menu", bool(back) or keys[pygame.K_TAB])        # the pause screen: gear <-> menu
         up = dn = lf = rg = False
         try:
             if self.pad:
@@ -429,7 +432,7 @@ class Ambient:
 
     def update_draw(self, s, dt, cam_dx, cam_dy, t, add_glow):
         k = self.kind
-        for q in self.p:
+        for q in self.p[:round(len(self.p) * perf.WEATHER())]:     # lower demand modes: less weather
             depth = q[2]
             if k == "snow":
                 q[0] += (math.sin(t + q[3]) * 20 - 25) * S * dt * depth
@@ -511,13 +514,116 @@ def draw_crosshair(s, pos):
     pygame.draw.circle(s, (255, 70, 60), (x, y), max(1, sc(1.2)))
 
 
+# ================================================================ title background
+class TitleScene:
+    """A real generated sector behind the menus, panned like a security camera; a new biome every SHOW seconds.
+
+    The game's own renderer draws it: for the length of a draw the scene's world, camera and floor caches stand in
+    for the game's (the "player" it is centred on is a ghost that's never drawn). Generation runs on its own
+    random stream, so it never disturbs the game's."""
+    SHOW = 11.0
+    FADE = 0.8
+    SWAP = ("world", "cam", "floor_layer", "decal_layer", "ambient", "vig_biome", "_last_cam", "last_o")
+
+    def __init__(self, game):
+        self.g = game
+        self.rng = random.Random()
+        self.biome = None
+        self.cam_no = 1
+        self.last = game.time
+        self.new()
+
+    def new(self):
+        from world import Player
+        g, r = self.g, self.rng
+        self.biome = r.choice([b for b in BIOMES if b != self.biome])
+        state = random.getstate()
+        play = sfx.play
+        sfx.play = lambda *a, **k: None                  # building a world is silent
+        try:
+            random.seed(r.random())
+            ghost = Player(0, 0, 0, r.choice(CH.ORDER))
+            ghost.ghost = True
+            w = World(r.randint(1, 9), [ghost], 0, biome=self.biome)
+        finally:
+            sfx.play = play
+            random.setstate(state)
+        L = w.level
+        rooms = list(L.rooms)
+        a = r.choice(rooms)
+        far = [b for b in rooms if 9 <= math.dist(a.center, b.center) <= 24] or sorted(
+            rooms, key=lambda b: -math.dist(a.center, b.center))[:1]
+        b = r.choice(far)
+        self.a = (a.center[0] + 0.5, a.center[1] + 0.5)
+        self.b = (b.center[0] + 0.5, b.center[1] + 0.5)
+        B = BIOMES[self.biome]
+        self.title = B["title"]
+        self.state = {"world": w, "cam": list(to_screen(*self.a, 0.8)), "decal_layer": DecalLayer(),
+                      "ambient": Ambient(B["ambient"]), "vig_biome": g.vig.copy(), "_last_cam": None, "last_o": (0, 0)}
+        self.state["vig_biome"].fill(B["tint"], special_flags=pygame.BLEND_MULT)
+        self.state["floor_layer"] = FloorLayer(L, g.spr, self.state["decal_layer"])
+        self.ghost = ghost
+        self.t = 0.0
+        self.cam_no = r.randint(2, 48)
+
+    @property
+    def world(self):
+        return self.state["world"]
+
+    def step(self):
+        dt = min(0.1, max(0.0, self.g.time - self.last))
+        self.last = self.g.time
+        self.t += dt
+        if self.t > self.SHOW:
+            self.new()
+        k = self.t / self.SHOW
+        k = k * k * (3 - 2 * k)                           # ease in / out
+        x = self.a[0] + (self.b[0] - self.a[0]) * k
+        y = self.a[1] + (self.b[1] - self.a[1]) * k
+        self.ghost.x, self.ghost.y = x, y
+        self.state["cam"] = list(to_screen(x, y, 0.8))
+
+    def draw(self, s):
+        self.step()
+        g = self.g
+        missing = object()
+        saved = {k: getattr(g, k, missing) for k in self.SWAP}
+        for k in self.SWAP:
+            setattr(g, k, self.state[k])
+        if self.state["_last_cam"] is None:
+            g._last_cam = tuple(g.cam)
+        try:
+            g.draw_world(s)
+        finally:
+            for k in self.SWAP:
+                self.state[k] = getattr(g, k, None)
+                if saved[k] is missing:
+                    delattr(g, k)
+                else:
+                    setattr(g, k, saved[k])
+        fade = min(self.t, self.SHOW - self.t) / self.FADE
+        if fade < 1:
+            g.overlay(s, int(255 * (1 - max(0.0, fade))))
+
+    def draw_label(self, s):
+        """CAM 17 // THE OSSUARY   REC"""
+        g = self.g
+        x, y = sc(16), g.H - sc(36)
+        img = g.small.render("CAM %02d  //  %s" % (self.cam_no, self.title), True, (150, 200, 160))
+        s.blit(img, (x, y))
+        if int(g.time * 1.5) % 2 == 0:
+            pygame.draw.circle(s, (255, 50, 40), (x + img.get_width() + sc(14), y + img.get_height() // 2), sc(4))
+            rec = g.small.render("REC", True, (255, 90, 80))
+            s.blit(rec, (x + img.get_width() + sc(22), y))
+
+
 class Game:
     def __init__(self, windowed=False):
         pygame.init()
         sfx.init()
         flags = pygame.SCALED | (pygame.RESIZABLE if windowed else pygame.FULLSCREEN)
         self.screen = pygame.display.set_mode((W, H), flags)
-        pygame.display.set_caption("Skulls & Stuff")
+        self.update_caption()
         self.spr = load_all()
         self.font = pygame.font.Font(None, sc(22))
         self.mid = pygame.font.Font(None, sc(34))
@@ -553,6 +659,10 @@ class Game:
         self.last_host = ""                 # last address typed on the join screen
         self.last_name = ""                 # ... and the game name
         self.player_name = ""               # your name in net games
+        self.intro_on = True                # settings: the story screen at startup
+        self.sound_vol, self.music_vol = 1.0, 1.0
+        self.fullscreen = not windowed
+        self.show_perf = False              # settings: the demand mode / frame rate readout (F3)
         try:
             with open(SAVE) as fh:
                 data = json.load(fh)
@@ -563,17 +673,39 @@ class Game:
                 self.last_name = str(data.get("last_name", ""))[:40]
                 self.player_name = str(data.get("player_name", ""))[:14]
                 if data.get("demand") in perf.MODES and not os.environ.get("SKULLS_DEMAND"):
-                    perf.local = perf.sim = data["demand"]
+                    perf.local = data["demand"]
+                self.intro_on = bool(data.get("intro", True))
+                self.sound_vol = min(1.0, max(0.0, float(data.get("sound", 1.0))))
+                self.music_vol = min(1.0, max(0.0, float(data.get("music", 1.0))))
+                self.show_perf = bool(data.get("perf_overlay", False))
         except Exception:
             pass
+        sfx.set_levels(self.sound_vol, self.music_vol)
         self._mouse_t = -99.0               # when the mouse last moved (the pointer hides after 5 s still)
         self._cursor_vis = None
         self.minimap = None
         self._mouse_was = False
         self._mouse_pos = None
         self.net = None                     # net play: a HostSession, GuestSession or JoinScreen
-        self.menu_i = 0                     # title menu: 0 play, 1 host, 2 join
+        self.menu_i = 0                     # the highlighted entry on the current title page
+        self.title_page = "main"            # main / local / online / settings
+        self.title_scene = None             # the generated map drifting behind the menus
+        self.story = STORY.generate()       # this launch's story (the intro screen, and the tagline on the title)
+        self.intro_t = 0.0
+        self.quit_req = False
+        self.restart_req = False            # RESTART NOW: run() returns and __main__ relaunches the game
+        self.pause_page = "gear"            # the pause screen: gear (backpack) / menu / settings
+        self._quit_arm = -99.0              # QUIT TO TITLE asks twice
+        self._perf = [0.0, 0.0]             # update / draw milliseconds (smoothed), for the readout
+        self._clock = None
+        if self.intro_on:
+            self.state = "intro"
         self.title_msg = ("", 0.0)
+        if os.environ.pop("SKULLS_RESTARTED", None):          # back from RESTART NOW: straight to the settings
+            self.state, self.title_page = "title", "settings"
+            self.menu_i = 0
+            self.title_msg = ("Restarted: %s  -  %s at %d x %d" % (perf.MODES[perf.local]["label"], perf.sprites_label(),
+                                                                 W, H), 8.0)
         self.W, self.H = W, H
         sfx.music("requiem")
 
@@ -607,6 +739,8 @@ class Game:
     def try_join(self):
         """Second player: BACK/SELECT (or START) on a free pad. With a single pad, P1 keeps the keyboard and P2 takes the pad."""
         if len(self.inputs) >= 2 or self.state not in ("play", "title") or self.net is not None:
+            return
+        if self.state == "title" and self.title_page != "local":
             return
         dev = None
         for inp in self.spare.values():
@@ -657,8 +791,7 @@ class Game:
         if depth == 1:
             self.run_seed = random.randrange(1 << 30)
         self.biome = biome_for(depth, self.run_seed)
-        # demand mode for this sector: yours, or in a net game the lowest of everyone's (the host builds the world)
-        perf.sim = self.net.session_mode() if hasattr(self.net, "session_mode") else perf.local
+        self.title_scene = None               # the menu background map isn't needed while playing
         self.world = World(depth, player, score, biome=self.biome)
         self.world.show_numbers = self.damage_numbers
         self.setup_view()
@@ -701,6 +834,7 @@ class Game:
         self.world = None
         self.transition = 0.0
         self.state = "title"
+        self.title_page, self.menu_i = "online", 0
         sfx.stop_loops()
         sfx.music("requiem")
 
@@ -718,7 +852,9 @@ class Game:
             with open(SAVE, "w") as fh:
                 json.dump({"best": self.best, "damage_numbers": self.damage_numbers, "chars": self.chars,
                            "last_host": self.last_host, "last_name": self.last_name,
-                           "player_name": self.player_name, "demand": perf.local}, fh)
+                           "player_name": self.player_name, "demand": perf.local, "intro": self.intro_on,
+                           "sound": round(self.sound_vol, 2), "music": round(self.music_vol, 2),
+                           "perf_overlay": self.show_perf}, fh)
         except Exception:
             pass
 
@@ -748,19 +884,27 @@ class Game:
                     self.on_devices_changed()
                 if ev.type == pygame.KEYDOWN:
                     if ev.key == pygame.K_F11:
-                        pygame.display.toggle_fullscreen()
+                        self.toggle_fullscreen()
+                    elif ev.key == pygame.K_F3:
+                        self.toggle_perf()
                     elif self.net is not None and hasattr(self.net, "key") and self.net.key(self, ev):
                         pass                          # typed into a lobby / join screen box
+                    elif ev.key == pygame.K_ESCAPE and self.state == "play" and self.world is not None:
+                        self.open_pause("menu")       # Esc in play: the pause menu (resume / settings / quit)
+                    elif ev.key == pygame.K_ESCAPE and self.state == "pause":
+                        self.pause_escape()
+                    elif ev.key == pygame.K_BACKSPACE and self.state == "pause" and self.pause_page != "gear":
+                        self.pause_escape()
                     elif ev.key == pygame.K_ESCAPE and self.net is not None:
-                        if self.state == "play":      # Esc in a net game: menu first, then leave the game
-                            self.state = "pause"
-                        else:
-                            self.leave_net()
+                        self.leave_net()
+                    elif ev.key == pygame.K_ESCAPE and self.state == "intro":
+                        self.end_intro()
+                    elif ev.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE) and self.state == "title" and self.title_page != "main":
+                        self.title_go("main")             # Esc / Backspace on a title page: back to the main menu
                     elif ev.key == pygame.K_ESCAPE:
-                        # Esc pauses; Esc again (or on title / game over) quits
-                        if self.state == "play":
-                            self.state = "pause"
-                        else:
+                        if self.state == "dead":      # Esc on game over: back to the title
+                            self.quit_to_title()
+                        else:                         # Esc on the main menu quits
                             self.save_best()
                             return
             for i, inp in enumerate(self.inputs):
@@ -768,8 +912,19 @@ class Game:
             for inp in self.spare.values():
                 inp.poll((0, 0))
             self.try_join()
+            self._clock = clock
+            t0 = time.perf_counter()
             self.update(dt)
+            if self.quit_req:
+                self.save_best()
+                return
+            t1 = time.perf_counter()
             self.draw()
+            t2 = time.perf_counter()
+            self._perf[0] += ((t1 - t0) * 1000 - self._perf[0]) * 0.05
+            self._perf[1] += ((t2 - t1) * 1000 - self._perf[1]) * 0.05
+            if self.show_perf:
+                self.draw_perf(self.screen)
             self.draw_pointer(self.screen)
             pygame.display.flip()
 
@@ -795,8 +950,6 @@ class Game:
         sx, sy = to_screen(p.x, p.y, 1.1)
         return (sx - self.cam[0] + W / 2, sy - self.cam[1] + H / 2)
 
-    TITLE_MENU = ("PLAY", "HOST NET GAME", "JOIN NET GAME")
-
     def update(self, dt):
         inp = self.inputs
         self.title_msg = (self.title_msg[0], self.title_msg[1] - dt)
@@ -805,45 +958,11 @@ class Game:
             return
         if self.state != "play" or self.transition > 0:
             sfx.stop_loops()
+        if self.state == "intro":
+            self.update_intro(dt)
+            return
         if self.state == "title":
-            if self.any_pressed("swap"):
-                self.toggle_numbers()
-                return
-            if self.any_pressed("reload"):
-                perf.local = perf.cycle(perf.local)
-                self.save_settings()
-                sfx.play("swap", 0.6)
-                return
-            for i, inp_ in enumerate(self.inputs[:2]):
-                self.pick_char(i, inp_)
-            if self.any_pressed("nav_up") or self.any_pressed("nav_down"):
-                self.menu_i = (self.menu_i + (1 if self.any_pressed("nav_down") else -1)) % len(self.TITLE_MENU)
-                sfx.play("tink", 0.5)
-            clicked = False
-            if self.inputs[0].keyboard:           # the mouse: pointing at a box picks it, clicking it goes
-                down = pygame.mouse.get_pressed()[0]
-                pos = pygame.mouse.get_pos()
-                over = next((i for i, r in enumerate(self.title_menu_rects()) if r.collidepoint(pos)), None)
-                if over is not None and pos != self._mouse_pos:
-                    self.menu_i = over
-                self._mouse_pos = pos
-                clicked = down and not self._mouse_was and over is not None
-                if clicked:
-                    self.menu_i = over
-                self._mouse_was = down
-            if clicked or any(("start" in i.pressed or "a" in i.pressed) for i in self.inputs):
-                sfx.play("start")
-                if self.menu_i == 0:
-                    self.new_world(1)
-                    self.state = "play"
-                elif self.menu_i == 1:
-                    try:
-                        self.net = NP.HostSession(self)
-                    except OSError as ex:
-                        self.net = None
-                        self.title_msg = ("Can't host a game here: %s" % (ex.strerror or ex), 8.0)
-                else:
-                    self.net = NP.JoinScreen(self)
+            self.update_title(dt)
             return
         if self.state == "join":
             p2 = self.inputs[1]
@@ -855,6 +974,8 @@ class Game:
                 self.cancel_join()
             return
         if self.state == "pause":
+            if self.pause_input():
+                return
             if self.any_pressed("start"):
                 self.state = "play"
                 return
@@ -872,7 +993,7 @@ class Game:
                 self.state = "play"
             return
         if self.any_pressed("start"):
-            self.state = "pause"
+            self.open_pause("gear")
             return
         w = self.world
         if self.transition > 0:
@@ -918,13 +1039,19 @@ class Game:
         s = self.screen
         if self.net is not None and self.net.draw(self, s):
             return
+        if self.state == "intro":
+            self.draw_intro(s)
+            return
         if self.state == "title" or self.world is None:
             self.draw_title(s)
             return
         self.draw_world(s)
         self.draw_hud(s)
         if self.state == "pause":
-            self.draw_inventory(s)
+            if self.pause_page == "gear":
+                self.draw_inventory(s)
+            else:
+                self.draw_pause_menu(s)
         elif self.state == "join":
             self.overlay(s, 225)
             self.center_text(s, self.big, "PLAYER 2", sc(120), self.PLAYER_COLORS[1])
@@ -1008,9 +1135,13 @@ class Game:
         coop = len(mine) > 1
         netg = self.net is not None
         self.center_text(s, self.big, "MENU" if netg else "PAUSED", sc(40), (230, 235, 255))
-        self.center_text(s, self.font, ("START / ENTER back to the game   -   ESC leave the net game" if netg else
-                                        "START / ENTER resume   -   ESC quit") + "   -   [Q / Y] damage numbers: %s"
-                         % ("ON" if self.damage_numbers else "OFF"), sc(78), (150, 160, 180))
+        self.center_text(s, self.font, ("START / ENTER back to the game" if netg else "START / ENTER resume")
+                         + "   -   [Q / Y] damage numbers: %s" % ("ON" if self.damage_numbers else "OFF"), sc(78), (150, 160, 180))
+        r = self.pause_menu_button()
+        self.panel(s, r, 220)
+        pygame.draw.rect(s, (255, 230, 120), r, max(2, sc(2)))
+        self.center_text(s, self.font, "MENU: SETTINGS / QUIT TO TITLE   [ESC / TAB / SELECT]",
+                         r.centery, (255, 230, 150))
         if netg:
             self.center_text(s, self.small, "The game keeps running for everyone while you're in here", sc(96), (255, 170, 130))
         if not coop:      # grid on the left, card beside it
@@ -1069,8 +1200,7 @@ class Game:
                         icon = self.inv_icon(img, ww, box)
                         s.blit(icon, icon.get_rect(center=rect.center))
                     if c == p.cur:
-                        t_ = self.small.render("IN HAND", True, (255, 220, 120))
-                        t_ = self.scaled(t_, 0.8)
+                        t_ = self.small_text("IN HAND", (255, 220, 120), 0.8)
                         s.blit(t_, (rect.x + sc(5), rect.bottom - t_.get_height() - sc(3)))
                     if (c, 0) == cur:
                         pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
@@ -1092,8 +1222,8 @@ class Game:
                     s.blit(t, t.get_rect(center=rect.center))
                 if row == 1:                       # which D-pad direction / number key selects this slot
                     on = c == p.sel
-                    t = self.scaled(self.small.render(("UP", "RIGHT", "DOWN", "LEFT")[c] + "  " + str(c + 1) + ("  *" if on else ""),
-                                                      True, (255, 230, 120) if on else (150, 160, 175)), 0.75)
+                    t = self.small_text(("UP", "RIGHT", "DOWN", "LEFT")[c] + "  " + str(c + 1) + ("  *" if on else ""),
+                                        (255, 230, 120) if on else (150, 160, 175), 0.75)
                     s.blit(t, (rect.x + sc(3), rect.y + sc(2)))
                 if (c, row) == cur:
                     pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
@@ -1151,7 +1281,8 @@ class Game:
         alive = [q for q in mine if q.alive] or [p]
         pcx = int(sum(q.x for q in alive) / len(alive))
         pcy = int(sum(q.y for q in alive) / len(alive))
-        pscr = [(to_screen(q.x, q.y)[0] + ox, to_screen(q.x, q.y)[1] + oy, q.x + q.y) for q in alive if q.alive]
+        pscr = [(to_screen(q.x, q.y)[0] + ox, to_screen(q.x, q.y)[1] + oy, q.x + q.y) for q in alive
+                if q.alive and not getattr(q, "ghost", False)]
         psx, psy = to_screen(p.x, p.y)
         psx += ox
         psy += oy
@@ -1386,6 +1517,8 @@ class Game:
                 items.append((e.x + e.y, n, sp.flash(img), gx - sp.ax, gy - sp.ay))
 
         for pl in w.players:
+            if getattr(pl, "ghost", False):          # the title camera's stand-in
+                continue
             plx, ply = ground(pl.x, pl.y)
             plkey = pl.x + pl.y
             if not pl.alive:      # downed: bones to stand on, with a revive ring
@@ -1433,14 +1566,11 @@ class Game:
                 aura = {WP.SACRED: (140, 140, 130), WP.ELDRITCH: (30, 120, 30), WP.DEMONIC: (140, 28, 14)}.get(rar_)
                 if rar_ == WP.CHAOS:
                     aura = tuple(c_ // 2 for c_ in pl.weapon.color)
-                if rar_ == WP.VOID:
-                    pk_ = 0.85 + 0.15 * math.sin(self.time * 3)
-                    n += 1
-                    items.append((plkey - 0.05, n, None, lambda x_=plx, y_=ply, k=pk_: self.draw_void_aura(x_, y_ - sc(40), int(sc(40) * k)), 0))
-                    if rnd.random() < 0.45:       # light falling into it
-                        a_ = rnd.random() * math.tau
-                        w.add(Particle("glow", pl.x + math.cos(a_) * 0.6, pl.y + math.sin(a_) * 0.6, rnd.uniform(0.4, 1.4),
-                                       -math.cos(a_) * 1.2, -math.sin(a_) * 1.2, 0, 0.45, (240, 240, 255), 2))
+                if rar_ == WP.VOID:               # dark sparkles twinkling about you, half behind, half in front
+                    for front in (0, 1):
+                        n += 1
+                        items.append((plkey + (0.03 if front else -0.05), n, None,
+                                      lambda x_=plx, y_=ply, f=front, sd=pl.idx: self.draw_void_sparkles(x_, y_ - sc(40), f, sd), 0))
                 elif aura:
                     pk_ = 0.75 + 0.25 * math.sin(self.time * 3)
                     n += 1
@@ -1549,6 +1679,44 @@ class Game:
             pygame.draw.circle(hole, (0, 0, 0, 70 + k * 45), (r + 3, r + 3), int(r * (1 - k * 0.18)))
         pygame.draw.circle(hole, (255, 255, 255, 230), (r + 3, r + 3), r, max(1, sc(2)))
         self.screen.blit(hole, (x - r - 3, y - r - 3))
+
+    VOID_SPARKS = 10            # dark sparkles around a player holding a Void gun
+
+    def void_spark(self, size, alpha):
+        """A four-pointed dark star with a faint grey outline (cached by size and alpha step)."""
+        key = ("vspark", size, alpha)
+        img = self._tint.get(key)
+        if img is None:
+            d = size * 2 + 4
+            img = pygame.Surface((d, d), pygame.SRCALPHA)
+            c = d / 2
+            w_ = max(1.0, size * 0.28)
+            pts = [(c, c - size), (c + w_, c - w_), (c + size, c), (c + w_, c + w_),
+                   (c, c + size), (c - w_, c + w_), (c - size, c), (c - w_, c - w_)]
+            pygame.draw.polygon(img, (8, 8, 12, int(235 * alpha / 4)), pts)
+            pygame.draw.polygon(img, (150, 150, 160, int(150 * alpha / 4)), pts, 1)
+            self._tint[key] = img
+        return img
+
+    def draw_void_sparkles(self, x, y, front, seed=0):
+        """Void tier, worn: dark sparkles that wink in and out around the body (no particles, so free on the net)."""
+        t = self.time
+        rx, ry = sc(30), sc(42)
+        for i in range(front, self.VOID_SPARKS, 2):
+            h = ((i * 2654435761 + seed * 40503) % 1000) / 1000.0
+            period = 0.9 + 0.6 * h
+            u = t / period + h
+            cyc, k = int(u), u - int(u)
+            r_ = random.Random(i * 7919 + cyc * 104729 + seed)
+            a = r_.random() * math.tau
+            d = 0.35 + 0.65 * math.sqrt(r_.random())
+            px = x + math.cos(a) * rx * d
+            py = y + math.sin(a) * ry * d - k * sc(10)          # drifts up a little while it shines
+            life = math.sin(math.pi * k)
+            size = max(2, int(round(sc(3) + sc(4) * life * (0.6 + 0.4 * r_.random()))))
+            alpha = max(1, int(round(life * 4)))
+            img = self.void_spark(size, alpha)
+            self.screen.blit(img, (px - img.get_width() / 2, py - img.get_height() / 2))
 
     def draw_smite(self, sm, gx, gy):
         """Smiting: a column of light or hellfire dropping onto the target, or a forked bolt out of the sky."""
@@ -2227,7 +2395,21 @@ class Game:
         self.add_glow(scr[0][0], scr[0][1], sc(20), (c[0] // 3, c[1] // 3, c[2] // 3))
 
     # ------------------------------------------------------------ support gadgets
+    def small_text(self, text, col, k):
+        """Small text shrunk by k, cached by what it says (scaled() keys on the surface, which a fresh render isn't)."""
+        key = ("stext", text, col, round(k, 2))
+        out = self._tint.get(key)
+        if out is None:
+            out = self._tint[key] = self.scaled_now(self.small.render(text, True, col), k)
+        return out
+
+    @staticmethod
+    def scaled_now(img, k):
+        w_, h_ = img.get_size()
+        return pygame.transform.smoothscale(img, (max(1, int(w_ * k)), max(1, int(h_ * k))))
+
     def scaled(self, img, k):
+        """img shrunk by k, cached - only for long-lived surfaces (sprite frames): the key is the surface's id."""
         if abs(k - 1.0) < 0.03:
             return img
         key = ("scale", id(img), round(k, 2))
@@ -2338,6 +2520,10 @@ class Game:
             items.append((key - 0.3, n, None, lambda gx=gx, gy=gy, rx=rx: self.screen.blit(shadow(rx), (gx - rx, gy - rx // 2)), 0))
             n += 1
             items.append((key, n, img, hx - sp.ax * k, hy - sp.ay * k))
+            if kind == "sawbot" and getattr(su, "x2", None) is not None:     # Twin Saws: the second blade
+                hx2, hy2 = ground(su.x2, su.y2, bz)
+                n += 1
+                items.append((su.x2 + su.y2, n, img, hx2 - sp.ax * k, hy2 - sp.ay * k))
             if su.flash > 0:
                 n += 1
                 items.append((key, n, sp.flash(img), hx - sp.ax * k, hy - sp.ay * k))
@@ -2548,6 +2734,8 @@ class Game:
             summ = SU.maker_summary(su.lean, su.kind)
             if summ:
                 lines.append((self.small, summ, tuple(int(c_ * 0.8 + 40) for c_ in M_["color"])))
+        for tn, td in su.trait_lines():
+            lines.append((self.small, "+ %s: %s" % (tn, td), (150, 220, 160)))
         dt_ = su.dtype()
         if dt_:
             import damage as DM
@@ -2971,9 +3159,9 @@ class Game:
         pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
         su = p.gear[k]
         if su is not None:
-            nm = self.scaled(self.small.render(su.label, True, (255, 230, 120)), 0.75)
+            nm = self.small_text(su.label, (255, 230, 120), 0.75)
             s.blit(nm, (cx - nm.get_width() // 2, cy - b * 1.5 - sc(10) - nm.get_height()))
-        hint = self.scaled(self.small.render("D-PAD / 1-4 select   F / B use", True, (120, 125, 140)), 0.75)
+        hint = self.small_text("D-PAD / 1-4 select   F / B use", (120, 125, 140), 0.75)
         s.blit(hint, (cx - hint.get_width() // 2, cy + b * 1.5 + sc(10)))
 
     def draw_hud(self, s):
@@ -3056,14 +3244,421 @@ class Game:
             c = (255, 255, 255) if len(w.players) == 1 else self.PLAYER_COLORS[pl.idx % 4]
             pygame.draw.circle(s, c if pl.alive else (90, 90, 90), mpos(pl.x, pl.y), sc(2.5))
 
-    # ------------------------------------------------------------ title
-    def title_menu_rects(self):
-        mx = W / 2 - sc(330)
-        return [pygame.Rect(int(mx + i * sc(230)), int(H - sc(98)), sc(200), sc(38)) for i in range(len(self.TITLE_MENU))]
+    # ------------------------------------------------------------ title: pages, settings, the story intro
+    TITLE_PAGES = {
+        "main": (("local", "LOCAL PLAY"), ("online", "ONLINE PLAY"), ("settings", "SETTINGS"), ("quit", "QUIT")),
+        "local": (("start", "START RUN"), ("back", "BACK")),
+        "online": (("host", "HOST NET GAME"), ("join", "JOIN NET GAME"), ("back", "BACK")),
+        "settings": (("demand", "DEMAND MODE"), ("perf", "SHOW DEMAND / FPS"), ("numbers", "DAMAGE NUMBERS"),
+                     ("sound", "SOUND VOLUME"), ("music", "MUSIC VOLUME"), ("fullscreen", "FULLSCREEN"),
+                     ("intro", "STORY AT STARTUP"), ("story", "TELL ME A NEW STORY"), ("back", "BACK")),
+        "pause": (("resume", "RESUME"), ("gear", "GEAR & BACKPACK"), ("settings", "SETTINGS"), ("quit_title", "QUIT TO TITLE")),
+    }
+    PAGE_TITLES = {"local": "LOCAL PLAY", "online": "ONLINE PLAY", "settings": "SETTINGS"}
+    SETTINGS = ("demand", "perf", "numbers", "sound", "music", "fullscreen", "intro")  # rows with a value (LEFT / RIGHT change it)
+    SETTING_HELP = {
+        "perf": "A corner readout of the demand mode really running, its sprite size, resolution and frame rate (F3 any time).",
+        "numbers": "Coloured damage numbers over whatever you hit (also Q / Y on the pause screen).",
+        "sound": "Volume of gunfire, monsters and everything else.",
+        "music": "Volume of the soundtrack.",
+        "fullscreen": "Fill the screen, or play in a window (F11 any time).",
+        "intro": "Show a new escape story every time the game starts.",
+        "story": "Generate a fresh escape story and play it now.",
+        "back": "Settings are saved as you change them.",
+    }
 
-    def draw_title_bg(self, s, vig=True):
-        """The scrolling floor behind the title / lobby screens."""
-        s.fill((12, 10, 18))
+    def menu_page(self):
+        """The menu page on screen: a title page, or the pause screen's menu / settings."""
+        if self.state == "pause":
+            return "pause" if self.pause_page == "menu" else "settings"
+        return self.title_page
+
+    def page_items(self, page):
+        items = list(self.TITLE_PAGES[page])
+        if page == "settings":
+            if self.state == "pause":
+                items = [it for it in items if it[0] != "story"]
+            if perf.needs_restart():
+                items.insert(1, ("restart", "RESTART NOW TO APPLY"))
+        elif page == "pause" and self.net is not None:
+            items[-1] = ("quit_title", "LEAVE NET GAME")
+        return items
+
+    # ---- the pause screen: gear (the backpack grid) <-> menu <-> settings
+    def open_pause(self, page="gear"):
+        self.state, self.pause_page, self.menu_i = "pause", page, 0
+        self._quit_arm = -99.0
+
+    def toggle_pause(self):
+        """START: in and out of the gear page."""
+        if self.state == "play":
+            self.open_pause("gear")
+        elif self.state == "pause" and self.pause_page == "gear":
+            self.state = "play"
+
+    def pause_escape(self):
+        """ESC: gear -> menu, settings -> menu, menu -> back to the game."""
+        if self.pause_page == "menu":
+            self.state = "play"
+        else:
+            self.pause_page, self.menu_i = "menu", 0
+        sfx.play("tink", 0.5)
+
+    def pause_menu_button(self):
+        return pygame.Rect(int(W / 2 - sc(260)), H - sc(64), sc(520), sc(34))
+
+    def pause_input(self):
+        """Pause-screen input for the menu / settings pages (local and net games alike).
+        True when it took this frame's input, so the backpack grid and the game don't see it."""
+        if self.pause_page == "gear":
+            click = False
+            if self.inputs[0].keyboard:
+                down = pygame.mouse.get_pressed()[0]
+                click = down and not self._mouse_was and self.pause_menu_button().collidepoint(pygame.mouse.get_pos())
+                self._mouse_was = down
+            if self.any_pressed("menu") or click:
+                self.pause_page, self.menu_i = "menu", 0
+                sfx.play("tink", 0.5)
+                return True
+            return False
+        if self.any_pressed("menu"):              # TAB / SELECT: back to the gear page
+            self.pause_page = "gear"
+            sfx.play("tink", 0.5)
+            return True
+        self.update_title(0.0)
+        return True
+
+    def quit_to_title(self):
+        if self.net is not None:
+            self.leave_net()
+            return
+        self.save_best()
+        self.world = None
+        self.transition = 0.0
+        self.state, self.title_page, self.menu_i = "title", "main", 0
+        self.pause_page = "gear"
+        sfx.stop_loops()
+        sfx.music("requiem")
+
+    def menu_back(self):
+        if self.state == "pause":
+            if self.pause_page == "settings":
+                self.pause_page, self.menu_i = "menu", 2
+            else:
+                self.state = "play"
+            sfx.play("tink", 0.5)
+        else:
+            self.title_go("main")
+
+    def update_caption(self):
+        import assets
+        pygame.display.set_caption("Skulls & Stuff   [%s demand - %s sprites]" % (
+            perf.MODES[perf.local]["label"], "half-size" if assets.HALF else "full-size"))
+
+    def toggle_perf(self):
+        self.show_perf = not self.show_perf
+        self.save_settings()
+
+    def draw_perf(self, s):
+        """The corner readout: what's really running, so there's no guessing."""
+        import assets
+        dm = perf.MODES[perf.local]
+        fps = self._clock.get_fps() if self._clock else 0.0
+        w = self.world if self.state not in ("title", "intro") else None
+        lines = [("DEMAND %s" % dm["label"], (120, 230, 255)),
+                 ("%s sprites (tile %d px)  -  drawing at %d x %d" % ("half-size" if assets.HALF else "full-size",
+                                                                     assets.TILE_W, W, H), (215, 220, 230)),
+                 ("%.0f FPS   update %.1f ms   draw %.1f ms" % (fps, self._perf[0], self._perf[1]), (215, 220, 230)),
+                 ("particles %d%%   gibs %d%%   weather %d%%" % (100 * dm["keep"], 100 * dm["gibs"], 100 * dm["weather"])
+                  + ("   (%d particles, %d gibs, %d monsters now)" % (len(w.particles), len(w.gibs), len(w.enemies)) if w else ""),
+                  (170, 180, 200))]
+        if perf.needs_restart():
+            lines.append(("sprite size changes when you restart", (255, 170, 90)))
+        imgs = [self.small.render(t, True, c) for t, c in lines]
+        bw = max(i.get_width() for i in imgs) + sc(16)
+        bh = sum(i.get_height() + sc(2) for i in imgs) + sc(10)
+        r = pygame.Rect(W - bw - sc(10), H - bh - sc(30), bw, bh)
+        self.panel(s, r, 200)
+        y = r.y + sc(5)
+        for i in imgs:
+            s.blit(i, (r.x + sc(8), y))
+            y += i.get_height() + sc(2)
+
+    def draw_pause_menu(self, s):
+        self.overlay(s, 200)
+        page = self.menu_page()
+        self.center_text(s, self.big, "SETTINGS" if page == "settings" else ("MENU" if self.net is not None else "PAUSED"),
+                         sc(48), (235, 240, 255))
+        if self.net is not None:
+            self.center_text(s, self.small, "The game keeps running for everyone while you're in here", sc(92), (255, 170, 130))
+        self.draw_menu_items(s)
+        if page == "settings":
+            self.draw_title_settings(s)
+            hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   ESC / B back"
+        else:
+            key = self.page_items(page)[self.menu_i][0]
+            if key == "quit_title" and self.time - self._quit_arm < 3.0:
+                self.center_text(s, self.font, "This run will end. Select it again to confirm." if self.net is None else
+                                 "Select it again to leave the game.", H - sc(48), (255, 140, 120))
+            hint = "UP / DOWN choose   -   ENTER / A select   -   ESC / B resume   -   TAB / SELECT gear"
+        self.center_text(s, self.small, hint, H - sc(14), (200, 190, 140))
+
+    def title_go(self, page):
+        """Switch title page; going back to the main menu highlights the page you came from."""
+        if self.state == "pause":                 # the pause menu's SETTINGS / GEAR
+            self.pause_page, self.menu_i = page, 0
+            sfx.play("tink", 0.5)
+            return
+        keys = [k for k, _ in self.TITLE_PAGES["main"]]
+        self.menu_i = keys.index(self.title_page) if page == "main" and self.title_page in keys else 0
+        self.title_page = page
+        sfx.play("tink", 0.5)
+
+    def end_intro(self):
+        self.state, self.title_page, self.menu_i = "title", "main", 0
+        sfx.play("start", 0.7)
+
+    def toggle_fullscreen(self):
+        try:
+            pygame.display.toggle_fullscreen()
+            self.fullscreen = not self.fullscreen
+        except pygame.error:
+            pass
+
+    def setting_value(self, key):
+        if key == "demand":
+            return perf.MODES[perf.local]["label"]
+        if key == "perf":
+            return "ON" if self.show_perf else "OFF"
+        if key in ("sound", "music"):
+            return "%d%%" % round(100 * (self.sound_vol if key == "sound" else self.music_vol))
+        return "ON" if {"numbers": self.damage_numbers, "fullscreen": self.fullscreen, "intro": self.intro_on}[key] else "OFF"
+
+    def change_setting(self, key, d, wrap=False):
+        """LEFT / RIGHT (d = -1 / +1) on a settings row; A / ENTER / click steps it and wraps round."""
+        if key == "demand":
+            i = perf.ORDER.index(perf.local) + d
+            if not wrap and not 0 <= i < len(perf.ORDER):
+                return
+            perf.local = perf.ORDER[i % len(perf.ORDER)]
+            self.update_caption()
+        elif key == "perf":
+            self.show_perf = not self.show_perf
+        elif key in ("sound", "music"):
+            v = round((self.sound_vol if key == "sound" else self.music_vol) + 0.1 * d, 1)
+            if wrap and v > 1.0:
+                v = 0.0
+            v = max(0.0, min(1.0, v))
+            if key == "sound":
+                self.sound_vol = v
+                sfx.set_levels(sound=v)
+            else:
+                self.music_vol = v
+                sfx.set_levels(music_=v)
+        elif key == "numbers":
+            self.toggle_numbers()
+            return
+        elif key == "fullscreen":
+            self.toggle_fullscreen()
+        elif key == "intro":
+            self.intro_on = not self.intro_on
+        self.save_settings()
+        sfx.play("swap", 0.6)
+
+    def menu_mouse(self, rects):
+        """The mouse on a menu: pointing at a box highlights it, clicking it picks it. Returns the click position."""
+        if not self.inputs[0].keyboard:
+            return None
+        down = pygame.mouse.get_pressed()[0]
+        pos = pygame.mouse.get_pos()
+        over = next((i for i, r in enumerate(rects) if r.collidepoint(pos)), None)
+        if over is not None and pos != self._mouse_pos:
+            self.menu_i = over
+        self._mouse_pos = pos
+        clicked = down and not self._mouse_was and over is not None
+        self._mouse_was = down
+        if clicked:
+            self.menu_i = over
+            return pos
+        return None
+
+    def update_title(self, dt):
+        page = self.menu_page()
+        items = self.page_items(page)
+        self.menu_i = min(self.menu_i, len(items) - 1)
+        if page == "local":
+            for i, inp_ in enumerate(self.inputs[:2]):
+                self.pick_char(i, inp_)
+        if self.any_pressed("nav_up") or self.any_pressed("nav_down"):
+            self.menu_i = (self.menu_i + (1 if self.any_pressed("nav_down") else -1)) % len(items)
+            sfx.play("tink", 0.5)
+        rects = self.title_menu_rects()
+        click = self.menu_mouse(rects)
+        key = items[self.menu_i][0]
+        if page == "settings" and key in self.SETTINGS and click is None:
+            d = self.any_pressed("nav_right") - self.any_pressed("nav_left")
+            if d:
+                self.change_setting(key, d)
+        if click is not None or any(("start" in i.pressed or "a" in i.pressed or "confirm" in i.pressed) for i in self.inputs):
+            self.title_select(key, click, rects[self.menu_i])
+        elif self.any_pressed("deploy") and page != "main":
+            self.menu_back()
+
+    def title_select(self, key, click=None, rect=None):
+        page = self.menu_page()
+        if page == "settings" and key in self.SETTINGS:
+            left = click is not None and rect.right - sc(190) <= click[0] < rect.right - sc(130)   # the "<" steps down
+            self.change_setting(key, -1 if left else 1, wrap=True)
+        elif key in ("local", "online", "settings"):
+            self.title_go(key)
+        elif key == "back":
+            self.menu_back()
+        elif key == "resume":
+            self.state = "play"
+        elif key == "gear":
+            self.pause_page = "gear"
+            sfx.play("tink", 0.5)
+        elif key == "quit_title":
+            if self.time - self._quit_arm < 3.0:
+                self.quit_to_title()
+            else:
+                self._quit_arm = self.time
+                sfx.play("tink", 0.7)
+        elif key == "restart":
+            self.save_settings()
+            self.save_best()
+            if self.net is not None:
+                self.leave_net()
+            self.restart_req = self.quit_req = True
+        elif key == "quit":
+            self.quit_req = True
+        elif key == "story":
+            self.story = STORY.generate()
+            self.state, self.intro_t, self._intro_typed = "intro", 0.0, 0
+        elif key == "start":
+            sfx.play("start")
+            self.new_world(1)
+            self.state = "play"
+        elif key == "host":
+            sfx.play("start")
+            try:
+                self.net = NP.HostSession(self)
+            except OSError as ex:
+                self.net = None
+                self.title_msg = ("Can't host a game here: %s" % (ex.strerror or ex), 8.0)
+        elif key == "join":
+            sfx.play("start")
+            self.net = NP.JoinScreen(self)
+
+    # the intro: the story types itself out, a line at a time
+    INTRO_CPS = 65              # characters per second
+    INTRO_PAUSE = 0.45          # beat between lines
+
+    def intro_times(self):
+        """When each story line starts typing, and when the whole thing is done."""
+        t, starts = 0.6, []
+        for ln in self.story.lines:
+            starts.append(t)
+            t += len(ln) / self.INTRO_CPS + self.INTRO_PAUSE
+        return starts, t
+
+    def update_intro(self, dt):
+        self.intro_t += dt
+        starts, end = self.intro_times()
+        lines = self.story.lines
+        typed = sum(max(0, min(len(ln), int((self.intro_t - st) * self.INTRO_CPS))) for ln, st in zip(lines, starts))
+        last = getattr(self, "_intro_typed", 0)
+        if typed > last and typed // 4 != last // 4:
+            sfx.play("tink", 0.12)
+        before_status = sum(len(ln) for ln in lines[:-1])
+        if last <= before_status < typed:
+            sfx.play("klaxon", 0.5)                      # the status line
+        self._intro_typed = typed
+        click = self.menu_mouse([pygame.Rect(0, 0, W, H)])
+        if click is not None or any(k in i.pressed for i in self.inputs for k in ("start", "a", "confirm", "deploy")):
+            if self.intro_t < end:
+                self.intro_t = end                       # first press: show it all
+                self._intro_typed = sum(len(ln) for ln in lines)
+            else:
+                self.end_intro()
+
+    @staticmethod
+    def wrap(font, text, width):
+        out, cur = [], ""
+        for word in text.split(" "):
+            t = (cur + " " + word).strip()
+            if cur and font.size(t)[0] > width:
+                out.append(cur)
+                cur = word
+            else:
+                cur = t
+        return out + ([cur] if cur else [])
+
+    def draw_intro(self, s):
+        self.draw_title_bg(s, dim=205)
+        for y in range(0, H, max(2, sc(3))):                          # scanlines
+            pygame.draw.line(s, (0, 0, 0), (0, y), (W, y))
+        if not hasattr(self, "story_font"):
+            self.story_font = pygame.font.Font(None, sc(26))
+        f = self.story_font
+        x, width = sc(90), W - sc(180)
+        st = self.story
+        hd = self.small.render(st.header, True, (90, 230, 120))
+        s.blit(hd, (x, sc(34)))
+        pygame.draw.line(s, (40, 110, 60), (x, sc(52)), (W - x, sc(52)))
+        starts, end = self.intro_times()
+        y = sc(68)
+        lh = f.get_linesize()
+        cursor = None
+        n = len(st.lines)
+        for i, (ln, t0) in enumerate(zip(st.lines, starts)):
+            k = max(0, min(len(ln), int((self.intro_t - t0) * self.INTRO_CPS)))
+            if k == 0:
+                break
+            if i == n - 1:                                            # the status line: big, red, centred
+                img = self.mid.render(ln[:k], True, (255, 70, 50))
+                y += sc(10)
+                x0 = W / 2 - self.mid.size(ln)[0] / 2
+                s.blit(img, (x0, y))
+                cursor = (x0 + img.get_width() + sc(3), y, self.mid.get_linesize())
+                continue
+            col = (255, 220, 120) if i == n - 2 else ((150, 200, 160) if i == 0 else (215, 222, 210))
+            shown = ln[:k]
+            used = 0
+            for row in self.wrap(f, ln, width):                     # wrap the whole line, so words don't jump rows
+                part = shown[used:used + len(row)]
+                used += len(row) + 1
+                if part:
+                    img = f.render(part, True, col)
+                    s.blit(img, (x, y))
+                    cursor = (x + img.get_width() + sc(3), y, lh)
+                y += lh
+                if used > len(shown):
+                    break
+            y += sc(7)
+        if cursor and int(self.time * 3) % 2 == 0:
+            pygame.draw.rect(s, (90, 230, 120), (cursor[0], cursor[1] + sc(3), sc(10), cursor[2] - sc(8)))
+        if self.intro_t >= end:
+            if int(self.time * 2) % 2 == 0:
+                self.center_text(s, self.font, "Press START / ENTER / A", H - sc(24), (255, 220, 120))
+        else:
+            hint = self.small.render("any button: skip", True, (90, 120, 100))
+            s.blit(hint, (W - hint.get_width() - sc(16), H - sc(22)))
+
+    def title_menu_rects(self):
+        page = self.menu_page()
+        n = len(self.page_items(page))
+        w_, h_, gap, y0 = {"main": (sc(320), sc(46), sc(14), sc(214)),
+                           "local": (sc(280), sc(40), sc(10), H - sc(132)),
+                           "online": (sc(320), sc(44), sc(12), sc(316)),
+                           "pause": (sc(360), sc(46), sc(14), sc(170)),
+                           "settings": (sc(560), sc(36), sc(8), sc(100))}[page]
+        if page == "settings" and n > 8:          # more rows (RESTART NOW): pack them tighter
+            h_, gap, y0 = (sc(32), sc(7), sc(96)) if n == 9 else (sc(30), sc(6), sc(92))
+        return [pygame.Rect(int(W / 2 - w_ / 2), int(y0 + i * (h_ + gap)), int(w_), int(h_)) for i in range(n)]
+
+    def draw_floor_scroll(self, s):
+        """The old scrolling floor (a fallback if a background map can't be built)."""
         t = self.time
         fl = self.spr["floor_metal"].get("idle", 0)
         alt = [self.spr[n].get("idle", 0) for n in ("floor_grate", "floor_gore", "floor_cables", "floor_bones")]
@@ -3075,15 +3670,161 @@ class Game:
                 if -sc(40) < sx < W + sc(40) and -sc(20) < sy < H + sc(40):
                     h = (cx * 7 + cy * 13) % 11
                     s.blit(alt[h % 4] if h < 4 else fl, (sx - fax, sy - fay))
+
+    def draw_title_bg(self, s, vig=True, dim=150):
+        """Behind the title, intro and lobby screens: a real generated sector, as if on a security camera."""
+        s.fill((12, 10, 18))
+        if self.title_scene is None:
+            try:
+                self.title_scene = TitleScene(self)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                self.title_scene = False
+        if self.title_scene:
+            try:
+                self.title_scene.draw(s)
+            except Exception:
+                import traceback
+                traceback.print_exc()
+                self.title_scene = False
+        if not self.title_scene:
+            self.draw_floor_scroll(s)
+        if dim:
+            self.overlay(s, dim, (6, 5, 10))
         if vig:
             s.blit(self.vig, (0, 0), special_flags=pygame.BLEND_MULT)
 
     def draw_title(self, s):
-        self.draw_title_bg(s, vig=False)
-        self.draw_char_row(s, list(range(min(2, len(self.inputs)))), H / 2 + sc(100))
-        self.draw_title_text(s)
+        page = self.title_page
+        self.draw_title_bg(s, dim={"main": 125, "local": 150}.get(page, 170))
+        if page == "main":
+            self.draw_title_main(s)
+        else:
+            self.center_text(s, self.big, self.PAGE_TITLES[page], sc(48), (235, 240, 255))
+            getattr(self, "draw_title_" + page)(s)
+        self.draw_menu_items(s)
+        if self.title_msg[1] > 0:
+            self.center_text(s, self.mid, self.title_msg[0], H - sc(76) if page != "local" else sc(150), (255, 140, 120))
+        back = "ESC quit" if page == "main" else "ESC / B back"
+        hint = "UP / DOWN choose   -   ENTER / A select   -   " + back
+        if page == "settings":
+            hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   " + back
+        elif page == "local":
+            hint = ("LEFT / RIGHT your body" + (" (each player on their own controller)" if len(self.inputs) > 1 else "")
+                    + "   -   UP / DOWN choose   -   ENTER / A select   -   " + back)
+        self.center_text(s, self.small, hint, H - sc(14), (200, 190, 140))
+        if self.title_scene:
+            self.title_scene.draw_label(s)
 
-    def draw_char_row(self, s, who, row_y, chars=None):
+    def draw_menu_items(self, s):
+        page = self.menu_page()
+        for i, ((key, label), r) in enumerate(zip(self.page_items(page), self.title_menu_rects())):
+            on = i == self.menu_i
+            self.panel(s, r, 220 if on else 175)
+            pygame.draw.rect(s, (255, 230, 120) if on else (70, 76, 96), r, max(2, sc(3)) if on else 1)
+            col = (255, 255, 255) if on else (165, 170, 185)
+            f = self.font if page == "settings" else self.mid
+            if page == "settings" and key in self.SETTINGS:
+                img = f.render(label, True, col)
+                s.blit(img, (r.x + sc(16), r.centery - img.get_height() / 2))
+                vx = r.right - sc(150)
+                if key in ("sound", "music"):
+                    v = self.sound_vol if key == "sound" else self.music_vol
+                    for k in range(10):
+                        c = (255, 220, 120) if k < round(v * 10) else (55, 58, 72)
+                        pygame.draw.rect(s, c, (vx - sc(8) + k * sc(8), r.centery - sc(6), sc(6), sc(12)))
+                    val = self.small.render(self.setting_value(key), True, col)
+                    s.blit(val, (r.right - sc(24) - val.get_width(), r.centery - val.get_height() / 2))
+                else:
+                    val = f.render(self.setting_value(key), True, (255, 220, 120) if on else col)
+                    s.blit(val, (vx + sc(75) - val.get_width() / 2, r.centery - val.get_height() / 2))
+                if on:
+                    for ch, ax in (("<", vx - sc(22) if key in ("sound", "music") else vx + sc(8)), (">", r.right - sc(10))):
+                        a = f.render(ch, True, (255, 230, 120))
+                        s.blit(a, (ax - a.get_width() / 2, r.centery - a.get_height() / 2))
+            else:
+                if key == "restart":
+                    col = (255, 200, 120) if on else (220, 160, 90)
+                elif key == "quit_title" and self.time - self._quit_arm < 3.0:
+                    label, col = label + " - SURE?", (255, 140, 120)
+                img = f.render(label, True, col)
+                s.blit(img, img.get_rect(center=r.center))
+
+    def draw_title_main(self, s):
+        y = sc(96)
+        for dx, dy, c in ((sc(4), sc(4), (0, 0, 0)), (sc(2), sc(2), (150, 20, 20))):
+            sh = self.big.render("SKULLS & STUFF", True, c)
+            s.blit(sh, sh.get_rect(center=(W / 2 + dx, y + dy)))
+        logo = self.big.render("SKULLS & STUFF", True, (235, 240, 255))
+        s.blit(logo, logo.get_rect(center=(W / 2, y)))
+        self.center_text(s, self.font, self.story.tagline, y + sc(46), (255, 95, 75))
+        self.center_text(s, self.small, "an isometric twin-stick shooter  -  procedurally generated sectors",
+                         y + sc(70), (150, 165, 190))
+        info = []
+        if self.best:
+            info.append("Best %d" % self.best)
+        info.append("Demand: %s%s" % (perf.MODES[perf.local]["label"], "  (restart to apply sprite size)" if perf.needs_restart() else ""))
+        dev = self.input.device_name
+        info.append(("Controller: %s" % dev) if dev else "No controller (plug one in any time)")
+        for i, ln in enumerate(info):
+            img = self.small.render(ln, True, (150, 160, 180))
+            s.blit(img, (W - img.get_width() - sc(16), sc(14) + i * sc(17)))
+
+    def draw_title_local(self, s):
+        lines = [
+            "Pad: L-STICK move - R-STICK aim - RT fire - A pick up - X reload - Y swap - LB dash - D-PAD module - B/RB use - START menu",
+            "Keys: WASD move - MOUSE aim - CLICK fire - E pick up - R reload - Q swap - SHIFT dash - 1-4 module - F use - ENTER menu",
+        ]
+        for i, ln in enumerate(lines):
+            self.center_text(s, self.small, ln, sc(92 + i * 18), (185, 190, 205))
+        self.draw_char_row(s, list(range(min(2, len(self.inputs)))), H / 2 + sc(40))
+        p2 = ("PLAYER 2 READY  -  each of you picks a body with LEFT / RIGHT" if len(self.inputs) > 1 else
+              "CO-OP: a 2nd controller presses BACK / SELECT to join")
+        self.center_text(s, self.small, p2, H - sc(34), (90, 230, 210))
+        if self.best:
+            img = self.small.render("Best %d" % self.best, True, (150, 160, 180))
+            s.blit(img, (W - img.get_width() - sc(16), sc(14)))
+
+    def draw_title_online(self, s):
+        mode = perf.MODES[perf.local]["label"]
+        lines = [
+            ("Up to 4 players, each on their own screen. Windows, Mac, Linux and Raspberry Pi play together.", (215, 220, 230)),
+            ("Everyone needs the same version of the game.", (215, 220, 230)),
+            ("Same Wi-Fi: the host's game shows up in the JOIN list.  Over the internet: Tailscale (F1 on the host / join screen).",
+             (170, 180, 200)),
+            ("The host gets a game name - it's the password, so only give it to friends.", (170, 180, 200)),
+            ("Demand modes only change each player's own graphics (yours: %s), so anyone can play with anyone." % mode,
+             (120, 230, 255)),
+        ]
+        for i, (ln, c) in enumerate(lines):
+            self.center_text(s, self.font if i < 2 else self.small, ln, sc(118 + i * 30), c)
+        if self.player_name:
+            self.center_text(s, self.small, "Your name: %s  (N in the lobby to change it)" % self.player_name, sc(282), (255, 220, 120))
+
+    def draw_title_settings(self, s):
+        items = self.page_items("settings")
+        key = items[min(self.menu_i, len(items) - 1)][0]
+        if key == "demand":
+            dm = perf.MODES[perf.local]
+            help_ = "%s: %s. Graphics only - the game plays the same." % (dm["label"], dm["blurb"])
+            if perf.is_raspberry_pi():
+                help_ += " (This looks like a Raspberry Pi.)"
+            if os.environ.get("SKULLS_DEMAND"):
+                help_ = "SKULLS_DEMAND=%s is set, so this setting isn't saved." % os.environ["SKULLS_DEMAND"]
+        elif key == "restart":
+            help_ = "Saves your settings and restarts in %s with %s sprites%s." % (
+                perf.MODES[perf.local]["label"], "half-size" if perf.MODES[perf.local]["half"] else "full-size",
+                " - this run ends" if self.state == "pause" and self.net is None else
+                (" - you'll leave the net game" if self.net is not None else ""))
+        else:
+            help_ = self.SETTING_HELP.get(key, "")
+        self.center_text(s, self.font, help_, H - sc(48), (170, 185, 210))
+        if perf.needs_restart():
+            self.center_text(s, self.font, "Particles change now; the sprite size changes on a restart (RESTART NOW, or next launch).",
+                             H - sc(72), (255, 170, 90))
+
+    def draw_char_row(self, s, who, row_y, chars=None, tag_dy=128):
         """Character select: three bodies walking in place, tops spinning; a P1 / P2 tag over each player's pick."""
         chars = self.chars if chars is None else chars
         t = self.time
@@ -3115,50 +3856,29 @@ class Game:
             s.blit(de, (cx - de.get_width() / 2, cy + sc(60)))
             for k in picked:
                 tag = self.mid.render("P%d" % (k + 1), True, self.PLAYER_COLORS[k])
-                s.blit(tag, (cx - tag.get_width() / 2 + (picked.index(k) - (len(picked) - 1) / 2) * sc(40), cy - sc(128)))
+                s.blit(tag, (cx - tag.get_width() / 2 + (picked.index(k) - (len(picked) - 1) / 2) * sc(40), cy - sc(tag_dy)))
 
-    def draw_title_text(self, s):
-        t = self.time
-        s.blit(self.vig, (0, 0), special_flags=pygame.BLEND_MULT)
-        self.center_text(s, self.big, "SKULLS & STUFF", sc(70), (235, 240, 255))
-        self.center_text(s, self.font, "an isometric twin-stick shooter  -  procedurally generated sectors", sc(112), (150, 170, 200))
-        dev = self.input.device_name
-        lines = [
-            "Pad: L-STICK move - R-STICK aim - RT fire - A pick up - X reload - Y swap - LB dash - D-PAD module - B/RB use - START menu",
-            "Keys: WASD move - MOUSE aim - CLICK fire - E pick up - R reload - Q swap - SHIFT dash - 1-4 module - F use - ENTER menu",
-            ("Controller detected: %s" % dev) if dev else "No controller detected (plug one in any time)",
-            "CO-OP: a 2nd controller presses BACK / SELECT to join on this screen  -  or HOST / JOIN a net game for up to 4"
-            + ("   (P2 READY)" if len(self.inputs) > 1 else ""),
-        ]
-        for i, ln in enumerate(lines):
-            self.center_text(s, self.font, ln, sc(150 + i * 22), (190, 195, 210) if i < 2 else ((120, 230, 255) if i == 2 else (90, 230, 210)))
-        dn = self.font.render("[Q / Y]  Damage numbers: %s" % ("ON" if self.damage_numbers else "OFF"), True,
-                              (255, 220, 120) if self.damage_numbers else (150, 160, 180))
-        s.blit(dn, (W - dn.get_width() - sc(16), sc(14)))
-        dm = perf.MODES[perf.local]
-        dl = self.font.render("[R / X]  Demand: %s" % dm["label"], True, {"high": (150, 160, 180), "mid": (255, 220, 120),
-                                                                          "low": (120, 230, 255)}[perf.local])
-        s.blit(dl, (W - dl.get_width() - sc(16), sc(34)))
-        dh = self.small.render(dm["blurb"] + (" (this looks like a Raspberry Pi)" if perf.is_raspberry_pi() else ""), True,
-                               (130, 135, 150))
-        s.blit(dh, (W - dh.get_width() - sc(16), sc(54)))
-        for i, (item, r) in enumerate(zip(self.TITLE_MENU, self.title_menu_rects())):
-            on = i == self.menu_i
-            self.panel(s, r, 210 if on else 120)
-            if on:
-                pygame.draw.rect(s, (255, 230, 120), r, max(2, sc(3)))
-            img = self.font.render(item, True, (255, 255, 255) if on else (150, 155, 170))
-            s.blit(img, img.get_rect(center=r.center))
-        if int(t * 2) % 2 == 0:
-            self.center_text(s, self.font, "LEFT / RIGHT your body" + (" (each player on their own controller)" if len(self.inputs) > 1 else "")
-                             + "   -   UP / DOWN choose   -   START / ENTER / A go", H - sc(40), (255, 220, 120))
-        if self.title_msg[1] > 0:
-            self.center_text(s, self.mid, self.title_msg[0], sc(246), (255, 140, 120))
-        if self.best:
-            self.center_text(s, self.font, "Best %d" % self.best, H - sc(14), (140, 150, 170))
+
+def relaunch(windowed):
+    """RESTART NOW: start the game again (the sprite size is chosen at startup)."""
+    import subprocess
+    pygame.quit()
+    os.environ["SKULLS_RESTARTED"] = "1"
+    args = [a for a in sys.argv[1:] if a != "--windowed"] + (["--windowed"] if windowed else [])
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable] + args
+    else:
+        cmd = [sys.executable, os.path.abspath(sys.argv[0])] + args
+    if os.name == "nt":
+        subprocess.Popen(cmd, cwd=os.getcwd())
+    else:
+        os.execv(cmd[0], cmd)
 
 
 if __name__ == "__main__":
     if "--rare-loot" in sys.argv:     # test launcher: everything rolls Mythical / Demonic / Eldritch / Sacred
         WP.RARE_ONLY = True
-    Game(windowed="--windowed" in sys.argv).run()
+    game = Game(windowed="--windowed" in sys.argv)
+    game.run()
+    if game.restart_req:
+        relaunch(not game.fullscreen)

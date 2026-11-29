@@ -63,6 +63,7 @@ MAX_GIBS = 320
 HARD_GIBS = {"gib_bone", "gib_rib", "gib_skull", "gib_jaw", "gib_metal", "gib_gear", "gib_chrome", "gib_armor",
              "gib_barrel", "gib_wire", "gib_plank"}
 MAX_PARTICLES = 1800
+_fx_rng = random.Random()      # cosmetic thinning draws its own numbers, so it never shifts the game's
 
 
 def resolve(level, x, y, r):
@@ -232,7 +233,7 @@ class Proj:
     """kind: bullet | pellet | slug | bolt | plasma | flame | grenade | rocket | acid"""
     __slots__ = ("kind", "x", "y", "z", "vx", "vy", "vz", "life", "dmg", "hostile", "color", "r", "pierce", "bounce",
                  "blast", "burn", "shock", "homing", "slow", "grav", "hit", "trail", "age", "maxspeed", "rad", "gas", "chill", "spin",
-                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind")
+                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind", "bomblets")
 
     def __init__(self, kind, x, y, z, vx, vy, dmg, hostile=False, life=0.9, color=(255, 220, 140), r=0.1,
                  pierce=0, bounce=0, blast=0.0, burn=0.0, shock=0, homing=0, slow=0, vz=0.0, grav=0.0, maxspeed=22.0,
@@ -259,6 +260,7 @@ class Proj:
         self.acid = 0.0
         self.ammo = None
         self.tier_leech = 0.0
+        self.bomblets = False          # Cluster grenade module: bursts into bomblets
         self.spatter = None
         self.void = 0.0
         self.tier = 0                   # the firing gun's rarity: Demonic / Eldritch / Sacred / Void rounds look their part
@@ -323,8 +325,10 @@ class Player:
         self.muzzle_color = (180, 240, 255)
         self.kbx = self.kby = 0.0
         self.alive = True
-        start = None if WP.RARE_ONLY else 0          # loot-test mode: you start with top-tier guns too
-        self.weapons = [WP.generate(1, arch="carbine", rarity=start), WP.generate(1, arch="pistol", rarity=start)]
+        if WP.RARE_ONLY:                              # loot-test mode: you start with top-tier guns too
+            self.weapons = [WP.generate(1, arch="carbine"), WP.generate(1, arch="pistol")]
+        else:                                         # standard issue: plain, no brand effect, no mods
+            self.weapons = [WP.starting("carbine"), WP.starting("pistol")]
         self.cur = 0
         self.buffs = {}            # kind -> [magnitude, seconds left]
         self.status = {}           # chill / confuse -> seconds left
@@ -563,6 +567,11 @@ class Player:
         wp.cd = 1.0 / (wp.st["rate"] * self.mult("overdrive") * ((0.3 + 0.7 * self.spin) if su else 1.0))
         if not infinite:
             wp.ammo -= 1
+        else:                             # no reloads on infinite ammo: every magazine's worth counts as one
+            wp.inf_shots = getattr(wp, "inf_shots", 0) + 1
+            if wp.inf_shots >= wp.st["mag"]:
+                wp.inf_shots = 0
+                wp.void_armed = True
         w._shooter = self
         w.fire_weapon(self, wp)
         if wp.ammo <= 0 and not infinite and wp.start_reload():
@@ -600,7 +609,7 @@ for _k, _d in BE.ENEMIES.items():
 DM.KIND_MULT.update(BE.KIND_RESIST)
 
 
-CHAIN_FALLOFF = 0.65      # each coil-gun chain jump keeps this share of the damage
+CHAIN_FALLOFF = 0.55      # each coil-gun chain jump keeps this share of the damage
 
 
 def weapon_to_shot(wp):
@@ -636,6 +645,9 @@ def weapon_to_shot(wp):
     return sh
 
 
+ENEMY_HP = 1.2                # every ordinary monster's health multiplier (rebalance: 20% tougher from sector 1)
+
+
 class Enemy:
     # AI-only state that net-play guests never look at: left out of snapshots (they only draw monsters),
     # and read back as these defaults if anything on a guest ever asks
@@ -654,11 +666,10 @@ class Enemy:
         self.cat = DM.category(kind)
         st = STATS[kind]
         self.st = st
-        dm = perf.S()                  # demand mode: fewer monsters on LOW / MID, so each is tougher and angrier
-        self.hp = st["hp"] * (1 + 0.15 * (depth - 1)) * dm["hp"]
+        self.hp = st["hp"] * ENEMY_HP * (1 + 0.15 * (depth - 1))
         # deeper sectors breed meaner monsters: quicker attacks (cooldowns run faster), quicker feet, sharper senses
-        self.aggro = min(1.65, 1 + 0.07 * (depth - 1)) + dm["aggro"]
-        self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1)) * dm["speed"]
+        self.aggro = min(1.65, 1 + 0.07 * (depth - 1))
+        self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1))
         self.r = st["r"]
         self.blood = GIB_SETS[kind][1]
         self.x, self.y = x, y
@@ -1479,11 +1490,11 @@ class Enemy:
 
 
 STATION_HP = {"carcass": 40, "grave": 45, "vat": 50, "fabricator": 60, "hellgate": 55, "nest": 35}
-ENEMY_CAP = 260               # stations and off-screen restocking stop adding monsters past this many (x the demand mode)
+ENEMY_CAP = 260               # stations and off-screen restocking stop adding monsters past this many
 
 
 def enemy_cap():
-    return int(ENEMY_CAP * perf.S()["count"])
+    return ENEMY_CAP
 TRICKLE_RANGE = 16.0          # restocking only happens this far (tiles) past a room's edge from every player
 
 
@@ -1501,7 +1512,7 @@ class Spawner:
         self.t = rnd.random() * 4
         self.children = 0             # live brood (kill_enemy counts them down)
         self.made = 0
-        self.limit = max(2, round(min(10, 4 + depth // 2) * perf.S()["count"]))
+        self.limit = max(2, min(10, 4 + depth // 2))
         self.alive = True
         self.r = 0.45
         self.room = -1
@@ -1602,8 +1613,14 @@ class World:
         sup_at = {i for i in wspots if suprng.random() < 0.2}
         if wspots and not sup_at:          # at least one support item per sector
             sup_at.add(suprng.choice(wspots))
+        first_doom = None
+        if WP.RARE_ONLY and depth == 1 and wspots:     # loot test: DOOM, DOOOOM? lies by the start, the first gun you see
+            first_doom = wspots[-1]                    # (level.py adds the gun beside the start room last)
+            sup_at.discard(first_doom)
         for i_, (kind, x, y) in enumerate(L.pickups):
-            if i_ in sup_at:
+            if i_ == first_doom:
+                self.loot.append(Loot("weapon", x, y, WP.doom(depth)))
+            elif i_ in sup_at:
                 self.loot.append(Loot("support", x, y, SU.generate(depth, suprng, bonus=0.3)))
             elif kind == "weapon":
                 self.loot.append(Loot("weapon", x, y, WP.generate(depth, bonus=0.3)))
@@ -1772,6 +1789,9 @@ class World:
             self.messages.pop(0)
 
     def add(self, p):
+        keep = perf.KEEP()                                       # lower demand modes skip some cosmetic particles
+        if keep < 1.0 and p.kind != "ring" and _fx_rng.random() > keep:
+            return
         if len(self.particles) < MAX_PARTICLES * perf.FX():      # this machine's cosmetic budget
             self.particles.append(p)
 
@@ -1972,14 +1992,18 @@ class World:
         sp = math.hypot(ivx, ivy)
         ux, uy = (ivx / sp, ivy / sp) if sp > 0 else (0.0, 0.0)
         picks = names if count is None else [rnd.choice(names) for _ in range(count)]
+        share = perf.GIBS()                                      # lower demand modes: fewer gibs
+        if share < 1.0:
+            picks = _fx_rng.sample(picks, max(1, round(len(picks) * share)))
         for name in picks:
             a = rnd.random() * math.tau
             s = rnd.uniform(1.2, 4.0) * force
             self.gibs.append(Gib(name, x + rnd.uniform(-0.15, 0.15), y + rnd.uniform(-0.15, 0.15), z * rnd.uniform(0.6, 1.1),
                                  math.cos(a) * s + ux * 2.5 * force, math.sin(a) * s + uy * 2.5 * force,
                                  rnd.uniform(3.5, 7.5) * (0.7 + 0.3 * force), blood, rnd.uniform(0.3, 0.9)))
-        if len(self.gibs) > MAX_GIBS:
-            extra = len(self.gibs) - MAX_GIBS
+        cap = int(MAX_GIBS * share)
+        if len(self.gibs) > cap:
+            extra = len(self.gibs) - cap
             keep = []
             for g in self.gibs:
                 if extra > 0 and g.rest:
@@ -2107,6 +2131,8 @@ class World:
             sfx.play("servo", 0.4)
             return
         nbar = max(1, st["barrels"])
+        solo_void = bool(st["void"]) and wp.arch == "revolver"
+        armed = solo_void and getattr(wp, "void_armed", True)
         for i in range(count):
             bar_off = 0.0
             if st["shell"]:                   # slugs: one per barrel, side by side; multishot extras fan out
@@ -2141,7 +2167,11 @@ class World:
                           homing=st["homing"], slow=st["slow"], rad=rad, gas=gas, chill=st["chill"])
                 pr.dtype = st["dtype"]
                 pr.ammo = st["ammo"]
-                pr.void = st["void"]
+                if solo_void:                 # Void revolver: only the first round of a fresh cylinder
+                    pr.void = st["void"] if armed else 0.0
+                    armed = wp.void_armed = False
+                else:
+                    pr.void = st["void"]
                 pr.tier = wp.rarity
                 pr.smite, pr.smite_kind = st["smite"], st["smite_kind"]
                 if st["doom"]:
@@ -2360,7 +2390,7 @@ class World:
             hit = {id(first)}
             cur, k = first, dmg
             for _ in range(st["chain"]):
-                nxt = next((o for o in SU.targets(self, cur.x, cur.y, 3.0) if id(o) not in hit and los(L, cur.x, cur.y, o.x, o.y)), None)
+                nxt = next((o for o in SU.targets(self, cur.x, cur.y, 2.5) if id(o) not in hit and los(L, cur.x, cur.y, o.x, o.y)), None)
                 if nxt is None:
                     break
                 k *= CHAIN_FALLOFF
@@ -2683,6 +2713,7 @@ class World:
             bd = e.bdef
             if e.weapon is not None and rnd.random() < bd.get("drop", 0.35):     # gun-toting monsters drop what they carried
                 e.weapon.ammo = e.weapon.st["mag"]
+                e.weapon.void_armed = True
                 self.loot.append(Loot("weapon", e.x, e.y, e.weapon, pop=True))
                 e.weapon = None
             if k == "chestmimic":
@@ -3482,6 +3513,8 @@ class World:
             return
         if b.effect and b.effect.startswith("gmod:"):
             self.grenade_burst(b, x, y, b.effect[5:])
+            if getattr(b, "bomblets", False):            # Cluster grenade module
+                self.cluster_burst(b, x, y)
             return
         if b.effect and b.effect.startswith("jet:"):
             self.jet_spatter(b, x, y, b.effect[4:])

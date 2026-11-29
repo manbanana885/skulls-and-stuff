@@ -104,7 +104,7 @@ class Guest:
         self.slot = None
         self.char = "skelebot"
         self.name = ""
-        self.demand = "high"          # their demand mode: the session runs at the lowest one present
+        self.demand = "high"          # their demand mode (shown in the lobby; it only changes their own graphics)
         self.ready = False
         self.input = RemoteInput()
         self.in_game = False          # has been sent the current world
@@ -275,17 +275,13 @@ class HostSession:
         gu.conn.send_json("w", {"slot": gu.slot, "v": self.version})
         self.lobby_t = 0.0
 
-    def session_mode(self):
-        """The demand mode new sectors are built at: the least demanding of the host and every guest."""
-        return perf.lowest([perf.local] + [gu.demand for gu in self.guests if gu.hello])
-
     def lobby_info(self, g):
         ps = [{"slot": 0, "char": g.chars[0], "ready": True, "host": True, "name": g.player_name, "dm": perf.local}]
         for gu in self.guests:
             if gu.hello:
                 ps.append({"slot": gu.slot, "char": gu.char, "ready": gu.ready, "host": False, "name": gu.name, "dm": gu.demand})
         return {"players": sorted(ps, key=lambda p: p["slot"]), "state": "lobby" if g.state == "lobby" else "play",
-                "depth": g.world.depth if g.world else 0, "dm": self.session_mode()}
+                "depth": g.world.depth if g.world else 0}
 
     # ---- worlds
     def prepare(self, w):
@@ -476,11 +472,16 @@ class HostSession:
                         w.add_player(gu.char, idx=gu.slot, limit=net.MAX_PLAYERS, name=gu.name)
                     self.send_world(g, gu)
         local = g.inputs[0]
-        if g.state in ("play", "pause") and "start" in local.pressed:
-            g.state = "pause" if g.state == "play" else "play"
+        if "start" in local.pressed and not (g.state == "pause" and g.pause_page != "gear"):
+            g.toggle_pause()
         if g.state == "pause":
+            took = g.pause_input()                 # the menu / settings pages (QUIT can leave the game)
+            if g.net is not self:
+                return True
             me = next((p for p in w.players if p.idx == 0), None)
-            if "swap" in local.pressed:
+            if took:
+                pass
+            elif "swap" in local.pressed:
                 g.toggle_numbers()
             elif me is not None:
                 g.inventory_input(me, local)
@@ -682,7 +683,7 @@ class HostSession:
 def draw_lobby_players(g, s, info, me):
     chars = {p["slot"]: p["char"] for p in info["players"]}
     slots = sorted(chars)
-    g.draw_char_row(s, slots, g.H / 2 + g.sc(142), chars=chars)
+    g.draw_char_row(s, slots, g.H / 2 + g.sc(142), chars=chars, tag_dy=108)
     x0 = g.W / 2 - g.sc(330)
     for i in range(net.MAX_PLAYERS):
         p = next((q for q in info["players"] if q["slot"] == i), None)
@@ -707,11 +708,8 @@ def draw_lobby_players(g, s, info, me):
         if dm in perf.MODES:
             t3 = g.small.render(perf.MODES[dm]["label"], True, (120, 230, 255) if dm != "high" else (130, 135, 150))
             s.blit(t3, (r.right - t3.get_width() - g.sc(6), r.y + g.sc(26)))
-    sm = info.get("dm")
-    if sm in perf.MODES:
-        g.center_text(s, g.small, "DEMAND: %s  -  %s  (the session runs at the lowest setting anyone has)"
-                      % (perf.MODES[sm]["label"], perf.MODES[sm]["blurb"]), g.sc(294),
-                      (120, 230, 255) if sm != "high" else (150, 160, 180))
+    g.center_text(s, g.small, "Demand modes only change each player's own graphics - everyone plays the same game.",
+                  g.sc(294), (150, 160, 180))
 
 
 # ================================================================ guest
@@ -924,8 +922,12 @@ class GuestSession:
             self.conn.flush()
             return True
         inp = g.inputs[0]
-        if "start" in inp.pressed and g.state in ("play", "pause"):
-            g.state = "pause" if g.state == "play" else "play"
+        if "start" in inp.pressed and not (g.state == "pause" and g.pause_page != "gear"):
+            g.toggle_pause()
+        if g.state == "pause" and g.pause_input():   # the menu / settings pages: nothing goes to the host
+            if g.net is not self:
+                return True
+            inp.pressed.clear()
         if g.state == "pause" and "swap" in inp.pressed:
             g.toggle_numbers()
             inp.pressed.discard("swap")
