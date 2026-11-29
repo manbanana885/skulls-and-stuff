@@ -1613,8 +1613,14 @@ class World:
         sup_at = {i for i in wspots if suprng.random() < 0.2}
         if wspots and not sup_at:          # at least one support item per sector
             sup_at.add(suprng.choice(wspots))
+        first_doom = None
+        if WP.RARE_ONLY and depth == 1 and wspots:     # loot test: DOOM, DOOOOM? lies by the start, the first gun you see
+            first_doom = wspots[-1]                    # (level.py adds the gun beside the start room last)
+            sup_at.discard(first_doom)
         for i_, (kind, x, y) in enumerate(L.pickups):
-            if i_ in sup_at:
+            if i_ == first_doom:
+                self.loot.append(Loot("weapon", x, y, WP.doom(depth)))
+            elif i_ in sup_at:
                 self.loot.append(Loot("support", x, y, SU.generate(depth, suprng, bonus=0.3)))
             elif kind == "weapon":
                 self.loot.append(Loot("weapon", x, y, WP.generate(depth, bonus=0.3)))

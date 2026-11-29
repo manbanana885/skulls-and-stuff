@@ -27,12 +27,13 @@ ARCH = {
     "auto_shotgun": dict(label="Auto Shotgun", dmg=0.7, rate=4.2, spread=0.36, pellets=7, speed=16, life=0.42, mag=20,
                          reload=2.6, proj="pellet", kick=3.5, sound="shot_autoshotgun", color=(255, 185, 90), weight=4),
     # break-action guns: every barrel goes off at once, then you crack it open and reload - 0.75 s a barrel
-    "shotgun_2":    dict(label="Double-Barrel Shotgun", dmg=1.7, rate=3.0, spread=0.4, pellets=16, speed=16, life=0.42, mag=1,
+    # (pellet damage trimmed 15% in the rebalance: up close they still out-damage every non-heavy gun)
+    "shotgun_2":    dict(label="Double-Barrel Shotgun", dmg=1.45, rate=3.0, spread=0.4, pellets=16, speed=16, life=0.42, mag=1,
                          reload=1.5, proj="pellet", kick=9, sound="shot_boomstick", color=(255, 195, 95), weight=6, barrels=2),
-    "shotgun_3":    dict(label="Triple-Barrel Shotgun", dmg=1.75, rate=3.0, spread=0.44, pellets=24, speed=16, life=0.42, mag=1,
+    "shotgun_3":    dict(label="Triple-Barrel Shotgun", dmg=1.5, rate=3.0, spread=0.44, pellets=24, speed=16, life=0.42, mag=1,
                          reload=2.25, proj="pellet", kick=11, sound="shot_boomstick", color=(255, 190, 90), weight=4, barrels=3,
                          heavy=0.94),
-    "shotgun_4":    dict(label="Quad-Barrel Shotgun", dmg=1.8, rate=3.0, spread=0.48, pellets=32, speed=16, life=0.42, mag=1,
+    "shotgun_4":    dict(label="Quad-Barrel Shotgun", dmg=1.53, rate=3.0, spread=0.48, pellets=32, speed=16, life=0.42, mag=1,
                          reload=3.0, proj="pellet", kick=13, sound="shot_boomstick", color=(255, 185, 85), weight=3, barrels=4,
                          heavy=0.86),
     "carbine":      dict(label="Carbine", dmg=1.25, rate=8, spread=0.035, speed=20, mag=25, reload=1.2, proj="bullet",
@@ -436,7 +437,7 @@ UNIQUE_NAMES = ["Bonesaw", "Marrowmaker", "Gravewhisper", "Last Rites", "The Oss
 
 
 class Weapon:
-    def __init__(self, arch, rarity=0, level=1, seed=None, plain=False):
+    def __init__(self, arch, rarity=0, level=1, seed=None, plain=False, force_doom=False):
         """plain: a starting gun - Common, Facility Issue, the archetype's base stats exactly, standard ammo, no mods."""
         rng = random.Random(seed)
         self.seed = seed
@@ -562,7 +563,7 @@ class Weapon:
         self.doom = False
         if rarity == VOID and arch == "tac_nuke":
             drng = random.Random(("doom", seed if seed is not None else rng.random()).__repr__())
-            if drng.random() < DOOM_ODDS:
+            if drng.random() < DOOM_ODDS or force_doom:
                 self.doom = st["doom"] = True
                 st["void"] = DOOM_PULL
                 self.name = '"%s"' % DOOM_NAME
@@ -689,6 +690,11 @@ def roll_rarity(rng, level, bonus=0):
         if r <= 0:
             return min(CHAOS, i)
     return 0
+
+
+def doom(level=1):
+    """DOOM, DOOOOM?: the one-of-a-kind Void tactical nuke, made to order (the loot test hands you one first)."""
+    return Weapon("tac_nuke", VOID, level, random.randrange(1 << 30), force_doom=True)
 
 
 def starting(arch):

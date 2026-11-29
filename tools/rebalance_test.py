@@ -306,6 +306,17 @@ check(og > rg + 2, "a Void grenade launcher still opens one on every hit (%d hol
 s_ = WP.Weapon("revolver", WP.VOID, 1, 3)
 check(all("reload" not in t.lower() for t in [m["desc"] for m in s_.mods]), "nothing about it on the card")
 
+# the loot test (run_loot_test.bat): DOOM, DOOOOM? is the first gun you find, right by the start
+WP.RARE_ONLY = True
+g.new_world(1)
+w = g.world
+guns = [lt for lt in w.loot if lt.kind == "weapon"]
+near = min(guns, key=lambda lt: math.hypot(lt.x - w.player.x, lt.y - w.player.y))
+check(near.item.doom and near.item.name == '"%s"' % WP.DOOM_NAME, "loot test: the gun beside the start is %s" % near.item.name)
+WP.RARE_ONLY = False
+g.new_world(1)
+check(not any(lt.item.doom for lt in g.world.loot if lt.kind == "weapon"), "...and a normal game doesn't place it")
+
 card = SU.Support("sawbot", 3, 3, 21)
 g.state = "play"
 g.support_card(g.screen, card, 40, 40)
