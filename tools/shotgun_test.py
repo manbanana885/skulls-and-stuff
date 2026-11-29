@@ -99,7 +99,8 @@ AIM = ((sx - s0x) * 10, (sy - s0y) * 10)       # straight down +x
 
 def make(arch, shell):
     for s in range(4000):
-        wp = WP.generate(1, random.Random(s), arch=arch, rarity=0)
+        # a Common is always buckshot; a slug shell is a roll, so it takes an Uncommon's one slot
+        wp = WP.generate(1, random.Random(s), arch=arch, rarity=1 if shell else 0)
         if wp.shell == shell and not wp.mods:
             return wp
     raise RuntimeError("no %s %s" % (arch, shell))

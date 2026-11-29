@@ -11,9 +11,13 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
   hell-gate (demons) or a nest (spiders, snakes, scorpions). Rooms you haven't cleared slowly restock while
   you're far away
 - Procedural guns (30+ archetypes x brands x rarities x mods) and power-ups, including heavy weapons
-  (chaingun, railgun, barrage missile launcher, storm coil) that slow you down but hit much harder, a cluster
+  (chaingun, railgun, barrage missile launcher, storm coil; the coil guns never miss, so they hit softer and are rare) that slow you down but hit much harder, a cluster
   bomb launcher and chemical jets (napalm / cryo / rad-waste) that leave hazardous puddles
-- 23 manufacturers and eleven rarity tiers, up to Mythical, Demonic, Eldritch and Sacred guns with their own
+- You start with a plain Facility Issue carbine and pistol: no brand effect, standard ammo, no mods
+- 31 manufacturers, each changing every gun it makes, and eleven rarity tiers. Each tier gets more rolls (Common
+  none, Uncommon 1, Rare 2, Epic 3 ...); slug shells and Penetrating / Expanding ammo are rolls too, so they only
+  come on Uncommon and better guns. Brand and module cards say whether a reload is faster or slower.
+  Up to Mythical, Demonic, Eldritch and Sacred guns with their own up to Mythical, Demonic, Eldritch and Sacred guns with their own
   effects (run `run_loot_test.bat` to get only the six rarest tiers). Eldritch guns favour double / triple shots,
   homing and radioactive or corrosive spatter
 - Of the Void, the rarest tier: revolvers, grenade launchers and tactical nukes whose every impact opens a black
@@ -23,7 +27,10 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
   rounds embers. Some Sacred guns smite what they hit with a pillar of light or a lightning strike, and some
   Demonic guns with a pillar of hellfire
 - Chaos: every shot from a Chaos gun takes a different damage type from the last, with that type's side effect
-- Modules with rolled stats, 4 equipped (one per D-pad direction) plus an 8-slot backpack, managed from the
+- Modules with rolled stats and traits (Uncommon 1, Rare 2, Epic 3 ... like a gun's mods): Overclocked, Amplified,
+  Extended, Rapid-Cycle, Reinforced, Incendiary, Shocking, Siphon, plus Twin Saws, Spiked and Reflective shields,
+  Triage medbots, Twin-Linked / Seeker / Explosive-round drones and turrets, Cluster grenades and Self-Repair turrets.
+  Modules scale like guns: +20% a sector and the same tier multipliers. 4 equipped (one per D-pad direction) plus an 8-slot backpack, managed from the
   pause menu: buzzsaw orbiter, arc shield, forward shield, rear guard, medbot, gun drone, jump jets, decoys,
   grenades (shrapnel, hex, nuke, incendiary, cryo, corrosive), carryable barrels and more
 - 17 module makers, each leaning its modules' power, speed, reach, recharge or stamina

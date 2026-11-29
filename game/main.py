@@ -2485,6 +2485,10 @@ class Game:
             items.append((key - 0.3, n, None, lambda gx=gx, gy=gy, rx=rx: self.screen.blit(shadow(rx), (gx - rx, gy - rx // 2)), 0))
             n += 1
             items.append((key, n, img, hx - sp.ax * k, hy - sp.ay * k))
+            if kind == "sawbot" and getattr(su, "x2", None) is not None:     # Twin Saws: the second blade
+                hx2, hy2 = ground(su.x2, su.y2, bz)
+                n += 1
+                items.append((su.x2 + su.y2, n, img, hx2 - sp.ax * k, hy2 - sp.ay * k))
             if su.flash > 0:
                 n += 1
                 items.append((key, n, sp.flash(img), hx - sp.ax * k, hy - sp.ay * k))
@@ -2695,6 +2699,8 @@ class Game:
             summ = SU.maker_summary(su.lean, su.kind)
             if summ:
                 lines.append((self.small, summ, tuple(int(c_ * 0.8 + 40) for c_ in M_["color"])))
+        for tn, td in su.trait_lines():
+            lines.append((self.small, "+ %s: %s" % (tn, td), (150, 220, 160)))
         dt_ = su.dtype()
         if dt_:
             import damage as DM

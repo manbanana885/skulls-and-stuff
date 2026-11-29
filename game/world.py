@@ -233,7 +233,7 @@ class Proj:
     """kind: bullet | pellet | slug | bolt | plasma | flame | grenade | rocket | acid"""
     __slots__ = ("kind", "x", "y", "z", "vx", "vy", "vz", "life", "dmg", "hostile", "color", "r", "pierce", "bounce",
                  "blast", "burn", "shock", "homing", "slow", "grav", "hit", "trail", "age", "maxspeed", "rad", "gas", "chill", "spin",
-                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind")
+                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind", "bomblets")
 
     def __init__(self, kind, x, y, z, vx, vy, dmg, hostile=False, life=0.9, color=(255, 220, 140), r=0.1,
                  pierce=0, bounce=0, blast=0.0, burn=0.0, shock=0, homing=0, slow=0, vz=0.0, grav=0.0, maxspeed=22.0,
@@ -260,6 +260,7 @@ class Proj:
         self.acid = 0.0
         self.ammo = None
         self.tier_leech = 0.0
+        self.bomblets = False          # Cluster grenade module: bursts into bomblets
         self.spatter = None
         self.void = 0.0
         self.tier = 0                   # the firing gun's rarity: Demonic / Eldritch / Sacred / Void rounds look their part
@@ -603,7 +604,7 @@ for _k, _d in BE.ENEMIES.items():
 DM.KIND_MULT.update(BE.KIND_RESIST)
 
 
-CHAIN_FALLOFF = 0.65      # each coil-gun chain jump keeps this share of the damage
+CHAIN_FALLOFF = 0.55      # each coil-gun chain jump keeps this share of the damage
 
 
 def weapon_to_shot(wp):
@@ -639,6 +640,9 @@ def weapon_to_shot(wp):
     return sh
 
 
+ENEMY_HP = 1.2                # every ordinary monster's health multiplier (rebalance: 20% tougher from sector 1)
+
+
 class Enemy:
     # AI-only state that net-play guests never look at: left out of snapshots (they only draw monsters),
     # and read back as these defaults if anything on a guest ever asks
@@ -657,7 +661,7 @@ class Enemy:
         self.cat = DM.category(kind)
         st = STATS[kind]
         self.st = st
-        self.hp = st["hp"] * (1 + 0.15 * (depth - 1))
+        self.hp = st["hp"] * ENEMY_HP * (1 + 0.15 * (depth - 1))
         # deeper sectors breed meaner monsters: quicker attacks (cooldowns run faster), quicker feet, sharper senses
         self.aggro = min(1.65, 1 + 0.07 * (depth - 1))
         self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1))
@@ -2369,7 +2373,7 @@ class World:
             hit = {id(first)}
             cur, k = first, dmg
             for _ in range(st["chain"]):
-                nxt = next((o for o in SU.targets(self, cur.x, cur.y, 3.0) if id(o) not in hit and los(L, cur.x, cur.y, o.x, o.y)), None)
+                nxt = next((o for o in SU.targets(self, cur.x, cur.y, 2.5) if id(o) not in hit and los(L, cur.x, cur.y, o.x, o.y)), None)
                 if nxt is None:
                     break
                 k *= CHAIN_FALLOFF
@@ -3491,6 +3495,8 @@ class World:
             return
         if b.effect and b.effect.startswith("gmod:"):
             self.grenade_burst(b, x, y, b.effect[5:])
+            if getattr(b, "bomblets", False):            # Cluster grenade module
+                self.cluster_burst(b, x, y)
             return
         if b.effect and b.effect.startswith("jet:"):
             self.jet_spatter(b, x, y, b.effect[4:])
