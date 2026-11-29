@@ -324,8 +324,10 @@ class Player:
         self.muzzle_color = (180, 240, 255)
         self.kbx = self.kby = 0.0
         self.alive = True
-        start = None if WP.RARE_ONLY else 0          # loot-test mode: you start with top-tier guns too
-        self.weapons = [WP.generate(1, arch="carbine", rarity=start), WP.generate(1, arch="pistol", rarity=start)]
+        if WP.RARE_ONLY:                              # loot-test mode: you start with top-tier guns too
+            self.weapons = [WP.generate(1, arch="carbine"), WP.generate(1, arch="pistol")]
+        else:                                         # standard issue: plain, no brand effect, no mods
+            self.weapons = [WP.starting("carbine"), WP.starting("pistol")]
         self.cur = 0
         self.buffs = {}            # kind -> [magnitude, seconds left]
         self.status = {}           # chill / confuse -> seconds left

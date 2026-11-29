@@ -178,6 +178,8 @@ def _brand(groups, color, blurb, mul=None, add=None, extra_mods=0, bias=None, ti
 # mul: stat multipliers; add: additive stat bonuses; extra_mods: +/- bonus mod slots; bias: mod key -> roll weight;
 # tier: minimum rarity that can carry the brand (LEGENDARY / MYTHICAL / ELDRITCH / SACRED brands are exclusive to those tiers)
 BRANDS = {
+    # --- the starting guns: no maker's touch at all (never rolled as loot)
+    "Facility Issue": _brand("all", (170, 175, 185), "standard issue, no modifications", weight=0.0, special="issue"),
     # --- the original six, now with real personalities
     "Ossuary Arms": _brand("all", (215, 205, 180), "old reliable bone-and-steel", {"dmg": 1.35, "rate": 0.78}),
     "Necrotek": _brand({"energy"}, (90, 230, 255), "corporate death-tech", {"rate": 1.55, "spread": 1.8, "dmg": 0.88},
@@ -237,6 +239,8 @@ def brands_for(arch, rarity):
     groups = GROUPS.get(arch, set())
     out = []
     for name, b in BRANDS.items():
+        if b["special"] == "issue":
+            continue                     # starting guns only
         if b["tier"] > rarity:
             continue
         if b["tier"] in (VOID, CHAOS) and b["tier"] != rarity:
@@ -268,6 +272,8 @@ def brand_summary(name):
         parts.append("%+d MOD" % b["extra_mods"])
     if b["special"] == "light":
         parts.append("HALF WEIGHT")
+    if b["special"] == "issue":
+        parts.append("NO MODIFIERS")
     return "  ".join(parts)
 
 NO_PROJ_SPEED = {"beam", "arc"}
@@ -405,9 +411,13 @@ UNIQUE_NAMES = ["Bonesaw", "Marrowmaker", "Gravewhisper", "Last Rites", "The Oss
 
 
 class Weapon:
-    def __init__(self, arch, rarity=0, level=1, seed=None):
+    def __init__(self, arch, rarity=0, level=1, seed=None, plain=False):
+        """plain: a starting gun - Common, Facility Issue, the archetype's base stats exactly, standard ammo, no mods."""
         rng = random.Random(seed)
         self.seed = seed
+        self.plain = plain
+        if plain:
+            rarity = 0
         self.arch = arch
         if rarity == VOID and arch not in VOID_ARCHS:
             rarity = SACRED                  # only a revolver, a grenade launcher or a tactical nuke can hold the void
@@ -418,15 +428,15 @@ class Weapon:
         st.update(ARCH[arch])
         st["dtype"] = DM.WEAPON_TYPE.get(arch, "kinetic")
         for k in ("dmg", "rate", "mag", "reload", "speed"):
-            st[k] *= rng.uniform(0.88, 1.12)
-        st["spread"] *= rng.uniform(0.8, 1.2)
+            st[k] *= 1.0 if plain else rng.uniform(0.88, 1.12)
+        st["spread"] *= 1.0 if plain else rng.uniform(0.8, 1.2)
         if st["cluster"]:
             st["cluster"] = rng.randint(*st["cluster"])
         if st["salvo"]:
             st["salvo"] = rng.randint(*st["salvo"])
             st["dmg"] *= (10.0 / st["salvo"]) ** 0.35     # small salvos hit a little harder per missile
         self.shell = None
-        if is_shotgun(arch):
+        if is_shotgun(arch) and not plain:
             r_ = rng.random()
             for shell, odds in SHELL_ODDS:
                 if r_ < odds:
@@ -434,7 +444,7 @@ class Weapon:
                     _load_slugs(st, shell)
                     break
                 r_ -= odds
-        options = brands_for(arch, rarity)
+        options = [("Facility Issue", 1.0)] if plain else brands_for(arch, rarity)
         self.brand = rng.choices([n for n, _ in options], weights=[w for _, w in options])[0]
         B = BRANDS[self.brand]
         for k, v in B["mul"].items():
@@ -456,7 +466,7 @@ class Weapon:
         if self.shell:                               # a slug's ammo type comes with the shell
             self.ammo_type = SHELLS[self.shell]["ammo"]
             MOD_BY_KEY["penetrating" if self.ammo_type == "pen" else "expanding"]["fn"](st)
-        elif ARCH[arch]["proj"] in BULLETS:
+        elif ARCH[arch]["proj"] in BULLETS and not plain:
             r_ = rng.random()
             pen_w = 0.25 * (2.0 if self.brand == "Graveline" else 1.0)
             self.ammo_type = "pen" if r_ < pen_w else ("exp" if r_ < pen_w + 0.25 else None)
@@ -645,6 +655,11 @@ def roll_rarity(rng, level, bonus=0):
         if r <= 0:
             return min(CHAOS, i)
     return 0
+
+
+def starting(arch):
+    """A starting gun: no brand effect, no stat rolls, standard ammo, no mods."""
+    return Weapon(arch, 0, 1, random.randrange(1 << 30), plain=True)
 
 
 def generate(level, rng=None, bonus=0, arch=None, rarity=None):
