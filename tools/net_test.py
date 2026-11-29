@@ -211,6 +211,21 @@ check(gun in hp1.weapons, "E / A on the guest picks the gun up (on the host)")
 frames(4)
 check(any(w_.arch == "shotgun" for w_ in guest.local_players()[0].weapons), "and the guest's view shows it in hand")
 
+print("== guest picks up a module")
+import support as SU  # noqa: E402
+hp1 = next(p for p in host.world.players if p.idx == 1)
+mod = SU.generate(2, random.Random(11))
+n_mods = sum(1 for g_ in hp1.gear if g_) + len(hp1.pack)
+host.world.loot = [lt for lt in host.world.loot if math.hypot(lt.x - hp1.x, lt.y - hp1.y) > 3]   # not the gun just swapped
+host.world.loot.append(Loot("support", hp1.x + 0.3, hp1.y, mod))
+frames(3)
+frames(4, (gb, {"interact"}))
+frames(6)
+hp1 = next(p for p in host.world.players if p.idx == 1)
+check(mod in hp1.gear or mod in hp1.pack, "E / A on the guest picks the module up (on the host)")
+gp1 = guest.local_players()[0]
+check(sum(1 for g_ in gp1.gear if g_) + len(gp1.pack) == n_mods + 1, "and the guest's view shows it")
+
 print("== guest menu: world keeps running, cursor moves on the host")
 frames(2, (gb, {"start"}))
 check(guest.state == "pause", "START opens the guest's menu")
@@ -412,12 +427,31 @@ for _ in range(200):
 check(msg and "version" in msg, "a different game version is refused: %r" % msg)
 
 print("== next sector carries everyone along")
+import support as SU  # noqa: E402
+kit = {}
+for p_ in host.world.players:                 # everyone carries a module equipped and one in the backpack
+    eq = SU.generate(2, random.Random(p_.idx * 2 + 1))
+    sp = SU.generate(2, random.Random(p_.idx * 2 + 2))
+    p_.give(eq)
+    p_.give(sp)
+    kit[p_.idx] = ([g_.kind if g_ else None for g_ in p_.gear], [g_.kind for g_ in p_.pack])
+frames(10)
 d0 = host.world.depth
 host.world.exit_reached = True
 until(lambda: host.world.depth == d0 + 1, 200)
 check(until(lambda: all(g_.world is not None and g_.world.depth == d0 + 1 for g_, _ in games), 300),
       "all guests moved to sector %d" % (d0 + 1))
 check(all(len(g_.world.players) == 4 for g_, _ in games), "with all 4 players")
+frames(10)
+
+
+def kit_of(w_):
+    return {p_.idx: ([g_.kind if g_ else None for g_ in p_.gear], [g_.kind for g_ in p_.pack]) for p_ in w_.players}
+
+
+check(kit_of(host.world) == kit, "every player keeps their modules on the host (%s)" % kit_of(host.world))
+check(all(kit_of(g_.world) == kit for g_, _ in games), "and every guest still sees them (%s)"
+      % [kit_of(g_.world) for g_, _ in games])
 
 print("== a guest leaves; the host leaves")
 g4, b4 = extra[1]
