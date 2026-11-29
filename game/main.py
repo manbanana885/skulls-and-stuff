@@ -1498,11 +1498,11 @@ class Game:
                 if lt.kind == "buff":                 # a screaming skull and crossbones in the power-up's colour
                     sp = spr.get("powerup_skull") or spr["power"]
                     col = lt.item.color
-                    img = self.tinted(sp.get("idle", 0, lt.t * 8), col)
+                    img = self.tinted(sp.get("idle", 0, lt.t * 8), col)       # 16 frames: a full turn every 2 s
                     gcol = (col[0] // 2, col[1] // 2, col[2] // 2)
                     n += 1
                     items.append((key, n, None, lambda gx=gx, gy=gy + bob, c=gcol, ph=lt.t:
-                                  self.add_glow(gx, gy - sc(34), int(sc(56) + sc(10) * math.sin(ph * 4)), c), 0))
+                                  self.add_glow(gx, gy - sc(20), int(sc(30) + sc(6) * math.sin(ph * 4)), c), 0))
                 else:
                     sp = spr["health"]
                     col = (255, 60, 60)

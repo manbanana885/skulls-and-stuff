@@ -9,9 +9,10 @@ mat("pu_eye", (1.0, 1.0, 1.0), 0.0, 0.3, emit=(1.0, 1.0, 1.0), strength=7.0)
 
 def build_powerup_skull():
     r = tile_root()
-    # face the camera (it looks down 30 degrees, from the +x +y corner), like a flag turned to the viewer
-    face = empty("pu_face", (0, 0, 0.42), r, (0, -math.radians(30), PI / 4))
-    face.scale = (1.3, 1.3, 1.3)
+    # it spins about the vertical axis like a coin; upright, face out along the spin's +x
+    spin = empty("pu_spin", (0, 0, 0.3), r)
+    face = empty("pu_face", (0, 0, 0.0), spin)
+    face.scale = (0.65, 0.65, 0.65)
     # ---- crossed bones behind the skull
     for k, sgn in enumerate((-1, 1)):
         p1 = Vector((-0.08, -0.34, -0.30 * sgn))
@@ -37,7 +38,6 @@ def build_powerup_skull():
     sphere("pu_nosefill", 0.025, (0.205, 0, -0.04), M["pu_shade"], head, (0.5, 1.0, 1.3), 6, 5)
     for k in range(6):                                     # upper teeth
         box("pu_ut%d" % k, (0.03, 0.026, 0.05), (0.19, -0.075 + k * 0.03, -0.15), M["tooth"], head)
-    sphere("pu_mouth", 0.11, (0.1, 0, -0.22), M["pu_shade"], head, (0.9, 1.25, 1.3), 10, 8, True)   # the dark scream
     jaw = empty("pu_jaw", (0.02, 0, -0.14), head)          # hinged at the back: it drops open to scream
     box("pu_mand", (0.18, 0.22, 0.05), (0.09, 0, -0.07), M["pu_bone"], jaw)
     box("pu_ramusL", (0.05, 0.03, 0.12), (0.0, 0.11, -0.02), M["pu_bone"], jaw)
@@ -46,10 +46,11 @@ def build_powerup_skull():
         box("pu_lt%d" % k, (0.03, 0.026, 0.045), (0.17, -0.075 + k * 0.03, -0.03), M["tooth"], jaw)
 
     def pose(anim, t):
-        jaw.rotation_euler.y = math.radians(42 + 18 * math.sin(2 * PI * t))      # screaming, jaw working
-        head.rotation_euler.x = math.radians(6 * math.sin(2 * PI * t))           # a little shake
-        face.location.z = 0.48 + 0.03 * math.sin(2 * PI * t)
+        jaw.rotation_euler.y = math.radians(36 + 16 * math.sin(4 * PI * t))      # screaming, jaw working
+        head.rotation_euler.x = math.radians(6 * math.sin(4 * PI * t))           # a little shake
+        spin.rotation_euler.z = PI / 4 + 2 * PI * t                              # one full turn per cycle
+        spin.location.z = 0.3 + 0.02 * math.sin(4 * PI * t)
     return r, pose
 
 
-ASSETS["powerup_skull"] = (build_powerup_skull, 1, {"idle": 8}, (128, 128), 0.48)
+ASSETS["powerup_skull"] = (build_powerup_skull, 1, {"idle": 16}, (80, 80), 0.3)
