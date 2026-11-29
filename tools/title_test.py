@@ -98,7 +98,8 @@ check(not played, "...and makes no sound")
 # ---- main menu -> pages
 print("== pages")
 keys = [k for k, _ in g.TITLE_PAGES["main"]]
-check(keys == ["local", "online", "settings", "quit"], "main menu: LOCAL PLAY, ONLINE PLAY, SETTINGS, QUIT")
+check(keys == ["local", "online", "settings", "update", "quit"], "main menu: LOCAL PLAY, ONLINE PLAY, SETTINGS, UPDATE, QUIT")
+check("update" not in [k for k, _ in g.page_items("main")], "...UPDATE hidden in a git checkout (git pull updates it)")
 frames(1, "a")
 check(g.title_page == "local", "A on LOCAL PLAY opens its page")
 frames(1, "nav_right")

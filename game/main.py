@@ -20,6 +20,7 @@ from biomes import BIOMES, biome_for  # noqa: E402
 from bosses import eel_points  # noqa: E402
 import sfx  # noqa: E402
 import netplay as NP  # noqa: E402
+import updater as UPD  # noqa: E402
 
 S = A.S
 W, H = int(960 * S), int(540 * S)
@@ -688,7 +689,9 @@ class Game:
         self._mouse_pos = None
         self.net = None                     # net play: a HostSession, GuestSession or JoinScreen
         self.menu_i = 0                     # the highlighted entry on the current title page
-        self.title_page = "main"            # main / local / online / settings
+        self.updater = UPD.Updater()         # the title menu's UPDATE: a quiet check for a newer main on GitHub
+        self.updater.check()
+        self.title_page = "main"            # main / local / online / settings / update
         self.title_scene = None             # the generated map drifting behind the menus
         self.story = STORY.generate()       # this launch's story (the intro screen, and the tagline on the title)
         self.intro_t = 0.0
@@ -3246,7 +3249,9 @@ class Game:
 
     # ------------------------------------------------------------ title: pages, settings, the story intro
     TITLE_PAGES = {
-        "main": (("local", "LOCAL PLAY"), ("online", "ONLINE PLAY"), ("settings", "SETTINGS"), ("quit", "QUIT")),
+        "main": (("local", "LOCAL PLAY"), ("online", "ONLINE PLAY"), ("settings", "SETTINGS"), ("update", "UPDATE"),
+                 ("quit", "QUIT")),
+        "update": (("install", "DOWNLOAD AND INSTALL"), ("back", "BACK")),
         "local": (("start", "START RUN"), ("back", "BACK")),
         "online": (("host", "HOST NET GAME"), ("join", "JOIN NET GAME"), ("back", "BACK")),
         "settings": (("demand", "DEMAND MODE"), ("perf", "SHOW DEMAND / FPS"), ("numbers", "DAMAGE NUMBERS"),
@@ -3254,7 +3259,7 @@ class Game:
                      ("intro", "STORY AT STARTUP"), ("story", "TELL ME A NEW STORY"), ("back", "BACK")),
         "pause": (("resume", "RESUME"), ("gear", "GEAR & BACKPACK"), ("settings", "SETTINGS"), ("quit_title", "QUIT TO TITLE")),
     }
-    PAGE_TITLES = {"local": "LOCAL PLAY", "online": "ONLINE PLAY", "settings": "SETTINGS"}
+    PAGE_TITLES = {"local": "LOCAL PLAY", "online": "ONLINE PLAY", "settings": "SETTINGS", "update": "UPDATE"}
     SETTINGS = ("demand", "perf", "numbers", "sound", "music", "fullscreen", "intro")  # rows with a value (LEFT / RIGHT change it)
     SETTING_HELP = {
         "perf": "A corner readout of the demand mode really running, its sprite size, resolution and frame rate (F3 any time).",
@@ -3282,6 +3287,22 @@ class Game:
                 items.insert(1, ("restart", "RESTART NOW TO APPLY"))
         elif page == "pause" and self.net is not None:
             items[-1] = ("quit_title", "LEAVE NET GAME")
+        elif page == "main":
+            st = self.updater.status
+            if st == "off":                              # a git checkout (git pull updates it) or offline
+                items = [it for it in items if it[0] != "update"]
+            elif st in ("available", "done"):
+                items = [("update", "UPDATE AVAILABLE") if it[0] == "update" else it for it in items]
+        elif page == "update":
+            st = self.updater.status
+            if st == "available":
+                items = [("install", "DOWNLOAD AND INSTALL"), ("back", "BACK")]
+            elif st == "done":
+                items = [("restart", "RESTART NOW")]
+            elif st in ("checking", "downloading"):
+                items = [("wait", "PLEASE WAIT...")]
+            else:
+                items = [("recheck", "CHECK AGAIN"), ("back", "BACK")]
         return items
 
     # ---- the pause screen: gear (the backpack grid) <-> menu <-> settings
@@ -3511,6 +3532,16 @@ class Game:
             self.change_setting(key, -1 if left else 1, wrap=True)
         elif key in ("local", "online", "settings"):
             self.title_go(key)
+        elif key == "update":
+            if self.updater.status in ("idle", "error", "current"):
+                self.updater.check()
+            self.title_go("update")
+        elif key == "recheck":
+            self.updater.check()
+            sfx.play("tink", 0.5)
+        elif key == "install":
+            self.updater.install()
+            sfx.play("start")
         elif key == "back":
             self.menu_back()
         elif key == "resume":
@@ -3648,11 +3679,12 @@ class Game:
     def title_menu_rects(self):
         page = self.menu_page()
         n = len(self.page_items(page))
-        w_, h_, gap, y0 = {"main": (sc(320), sc(46), sc(14), sc(214)),
+        w_, h_, gap, y0 = {"main": (sc(320), sc(46), sc(14), sc(214)) if n <= 4 else (sc(320), sc(40), sc(10), sc(196)),
                            "local": (sc(280), sc(40), sc(10), H - sc(132)),
                            "online": (sc(320), sc(44), sc(12), sc(316)),
                            "pause": (sc(360), sc(46), sc(14), sc(170)),
-                           "settings": (sc(560), sc(36), sc(8), sc(100))}[page]
+                           "settings": (sc(560), sc(36), sc(8), sc(100)),
+                           "update": (sc(380), sc(44), sc(12), sc(340))}[page]
         if page == "settings" and n > 8:          # more rows (RESTART NOW): pack them tighter
             h_, gap, y0 = (sc(32), sc(7), sc(96)) if n == 9 else (sc(30), sc(6), sc(92))
         return [pygame.Rect(int(W / 2 - w_ / 2), int(y0 + i * (h_ + gap)), int(w_), int(h_)) for i in range(n)]
@@ -3770,6 +3802,42 @@ class Game:
         for i, ln in enumerate(info):
             img = self.small.render(ln, True, (150, 160, 180))
             s.blit(img, (W - img.get_width() - sc(16), sc(14) + i * sc(17)))
+
+    def draw_title_update(self, s):
+        """What the updater knows: the newest version on GitHub, what an update downloads, progress."""
+        u = self.updater
+        st = u.status
+        y = sc(126)
+
+        def line(txt, col=(200, 205, 220), f=None):
+            nonlocal y
+            self.center_text(s, f or self.font, txt, y, col)
+            y += sc(28)
+        if st == "checking":
+            line("Checking GitHub for a newer version...")
+        elif st == "error":
+            line(u.error, (255, 140, 120))
+        elif st == "off":
+            line(u.error)
+        elif u.latest:
+            line("Newest version: \"%s\"" % u.latest["message"][:70], (235, 240, 255), self.mid)
+            line("%s   (%s)" % (u.latest["date"], u.latest["sha"][:8]), (150, 160, 180), self.small)
+            if st == "current":
+                line("You're up to date.", (120, 230, 140))
+            elif st == "available":
+                line(u.summary())
+                line("Your save, settings and installed libraries aren't touched." +
+                     ("  New sprites are shrunk for the Pi as they arrive." if u.plan and u.plan.get("half") else ""),
+                     (150, 160, 180), self.small)
+            elif st == "downloading":
+                line("Downloading %d of %d files..." % (u.done_files, len(u.plan["get"])))
+                bar = pygame.Rect(W // 2 - sc(260), y, sc(520), sc(18))
+                pygame.draw.rect(s, (40, 44, 58), bar)
+                pygame.draw.rect(s, (120, 220, 140), (bar.x, bar.y, int(bar.w * u.progress()), bar.h))
+                pygame.draw.rect(s, (200, 205, 220), bar, 1)
+                y += sc(30)
+            elif st == "done":
+                line("Updated! Restart to play the new version.", (120, 230, 140))
 
     def draw_title_local(self, s):
         lines = [
