@@ -60,6 +60,7 @@ class Input:
         self.joy = None
         self.set_device(dev)
         self.mouse_mode = keyboard
+        self.last = "keys" if keyboard else "pad"   # the device used last on purpose: on-screen prompts follow it
         self.move = (0.0, 0.0)
         self.aim = None
         self.fire = False
@@ -144,15 +145,17 @@ class Input:
         mx, my, ms = self.stick(lx, ly)
         if ms > 0:
             move = (mx, my)
-            self.mouse_mode = False
         ax, ay, am = self.stick(rx, ry)
         if am > 0:
             aim = (ax, ay)
             fire = am > 0.35
-            self.mouse_mode = False
         if rt > 0.3:
             fire = True
-            self.mouse_mode = False
+        # the pad counts as "in use" only when it's used on purpose: a stick pushed past halfway, a trigger or a
+        # button. A drifting stick or a resting trigger no longer flips the prompts (and mouse aiming) every frame.
+        if (self.pad or self.joy) and (ms > 0.5 or am > 0.5 or rt > 0.5 or start or a or bx or by or lb or rb or back):
+            self.last = "pad"
+            self.mouse_mode = False                  # (key presses switch back in Game.run's event loop)
         if self.mouse_mode and self.keyboard:
             mpos = pygame.mouse.get_pos()
             dx, dy = mpos[0] - player_screen[0], mpos[1] - player_screen[1]
@@ -626,6 +629,7 @@ class Game:
         self.screen = pygame.display.set_mode((W, H), flags)
         self.update_caption()
         self.spr = load_all()
+        self._fit_cache = {}                  # render_fit: lines shrunk to the space they're drawn in
         self.font = pygame.font.Font(None, sc(22))
         self.mid = pygame.font.Font(None, sc(34))
         self.big = pygame.font.Font(None, sc(78))
@@ -877,9 +881,7 @@ class Game:
                 if ev.type == pygame.QUIT:
                     self.save_best()
                     return
-                if ev.type in (pygame.MOUSEMOTION, pygame.MOUSEBUTTONDOWN):
-                    self.inputs[0].mouse_mode = True
-                    self._mouse_t = self.time
+                self.note_device(ev)
                 if ev.type == pygame.MOUSEWHEEL and self.state == "play":
                     self.inputs[0].pending.add("swap")
                 if ev.type in (pygame.JOYDEVICEADDED, pygame.JOYDEVICEREMOVED,
@@ -1138,13 +1140,16 @@ class Game:
         coop = len(mine) > 1
         netg = self.net is not None
         self.center_text(s, self.big, "MENU" if netg else "PAUSED", sc(40), (230, 235, 255))
-        self.center_text(s, self.font, ("START / ENTER back to the game" if netg else "START / ENTER resume")
-                         + "   -   [Q / Y] damage numbers: %s" % ("ON" if self.damage_numbers else "OFF"), sc(78), (150, 160, 180))
+        pad = self.on_pad()
+        self.center_text(s, self.font, ("%s back to the game" if netg else "%s resume") % ("START" if pad else "ENTER")
+                         + "   -   [%s] damage numbers: %s" % ("Y" if pad else "Q", "ON" if self.damage_numbers else "OFF"),
+                         sc(78), (150, 160, 180))
         r = self.pause_menu_button()
         self.panel(s, r, 220)
         pygame.draw.rect(s, (255, 230, 120), r, max(2, sc(2)))
-        self.center_text(s, self.font, "MENU: SETTINGS / QUIT TO TITLE   [ESC / TAB / SELECT]",
-                         r.centery, (255, 230, 150))
+        lbl = self.render_fit(self.font, "MENU: SETTINGS / QUIT TO TITLE   [%s]" % ("SELECT" if pad else "ESC / TAB"),
+                              (255, 230, 150), r.w - sc(16))
+        s.blit(lbl, lbl.get_rect(center=r.center))
         if netg:
             self.center_text(s, self.small, "The game keeps running for everyone while you're in here", sc(96), (255, 170, 130))
         if not coop:      # grid on the left, card beside it
@@ -1176,12 +1181,13 @@ class Game:
         col = self.PLAYER_COLORS[p.idx % 4] if coop else (150, 210, 230)
         gw = box * self.INV_COLS + gap * (self.INV_COLS - 1)
         cur = p.inv_cur
+        pad_p = self.on_pad(p)
         cy = y
         for row in range(self.INV_ROWS):
             label = {0: (self.pname(p) + "  " if coop else "") + "WEAPONS", 1: "MODULES", 2: "BACKPACK"}.get(row)
             if label:
                 f_ = self.mid if row < 2 else self.small
-                s.blit(f_.render(label, True, col if row < 2 else (140, 145, 160)), (x, cy))
+                s.blit(self.render_fit(f_, label, col if row < 2 else (140, 145, 160), gw), (x, cy))
                 cy += f_.get_height() + sc(4)
             if row == 0:                            # two wide gun slots
                 ww = (gw - gap) // 2
@@ -1203,7 +1209,7 @@ class Game:
                         icon = self.inv_icon(img, ww, box)
                         s.blit(icon, icon.get_rect(center=rect.center))
                     if c == p.cur:
-                        t_ = self.small_text("IN HAND", (255, 220, 120), 0.8)
+                        t_ = self.fit(self.small_text("IN HAND", (255, 220, 120), 0.8), ww - sc(10))
                         s.blit(t_, (rect.x + sc(5), rect.bottom - t_.get_height() - sc(3)))
                     if (c, 0) == cur:
                         pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
@@ -1221,19 +1227,20 @@ class Game:
                     icon = self.inv_icon(img, box, box)
                     s.blit(icon, icon.get_rect(center=rect.center))
                 elif row == 1:
-                    t = self.small.render("SLOT %d" % (c + 1), True, (90, 95, 110))
+                    t = self.render_fit(self.small, "SLOT %d" % (c + 1), (90, 95, 110), box - sc(8))
                     s.blit(t, t.get_rect(center=rect.center))
-                if row == 1:                       # which D-pad direction / number key selects this slot
+                if row == 1:                       # what selects this slot: a D-pad direction, or a number key
                     on = c == p.sel
-                    t = self.small_text(("UP", "RIGHT", "DOWN", "LEFT")[c] + "  " + str(c + 1) + ("  *" if on else ""),
-                                        (255, 230, 120) if on else (150, 160, 175), 0.75)
+                    key_ = ("UP", "RIGHT", "DOWN", "LEFT")[c] if pad_p else str(c + 1)
+                    t = self.fit(self.small_text(key_ + ("  *" if on else ""), (255, 230, 120) if on else (150, 160, 175), 0.75),
+                                 box - sc(6))
                     s.blit(t, (rect.x + sc(3), rect.y + sc(2)))
                 if (c, row) == cur:
                     pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
             cy += box + gap
         item = self.inv_item(p, *cur)
         cx, cy = card_at if card_at else ((x + gw // 2) - card_w // 2, cy + sc(30))
-        keyboard = p.idx == 0 and self.inputs[0].keyboard
+        keyboard = not pad_p
         if cur[1] == 0:
             wp = item
             other = p.weapons[1 - cur[0]]
@@ -1244,12 +1251,12 @@ class Game:
             cy = min(cy, H - r_.height - sc(10))
             if cx + r_.width > W - sc(10):
                 cx = W - sc(10) - r_.width
-            s.blit(self.small.render(hint, True, (255, 220, 120)), (cx, cy - sc(24)))
+            s.blit(self.render_fit(self.small, hint, (255, 220, 120), W - cx - sc(10)), (cx, cy - sc(24)))
             self.weapon_card(s, wp, cx, cy, compare=other, alpha=245)
         elif item is not None:
             act = "unequip" if cur[1] == 1 else "equip"
             keys = ("[E] %s   [R] drop" if keyboard else "[A] %s   [X] drop") % act
-            s.blit(self.small.render(keys, True, (255, 220, 120)), (cx, cy - sc(24)))
+            s.blit(self.render_fit(self.small, keys, (255, 220, 120), card_w), (cx, cy - sc(24)))
             other = None
             if cur[1] > 1 and p.gear[cur[0]] is not None and p.gear[cur[0]].kind == item.kind:
                 other = p.gear[cur[0]]
@@ -1263,9 +1270,57 @@ class Game:
         o.set_alpha(alpha)
         s.blit(o, (0, 0))
 
+    def note_device(self, ev):
+        """Keyboard / mouse used on purpose (a key, a click, a real mouse move): player 1's prompts and aim follow it."""
+        if ev.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN) or (ev.type == pygame.MOUSEMOTION and abs(ev.rel[0]) + abs(ev.rel[1]) > 2):
+            self.inputs[0].last = "keys"
+            if ev.type != pygame.KEYDOWN:
+                self.inputs[0].mouse_mode = True
+                self._mouse_t = self.time
+
+    def input_of(self, p):
+        """The controls at this machine that drive player p (None: someone else's machine)."""
+        if self.net is not None:
+            return self.inputs[0] if p in self.local_players() else None
+        return self.inputs[p.idx] if 0 <= p.idx < len(self.inputs) else None
+
+    def on_pad(self, p=None):
+        """Show pad prompts (A, D-PAD, START) rather than keyboard ones (E, 1-4, ENTER)? Follows the device the
+        player last used on purpose; p=None: this machine's first player (title and menus)."""
+        inp = self.inputs[0] if p is None else self.input_of(p)
+        return inp is not None and getattr(inp, "last", "keys") == "pad"
+
+    def fit(self, img, max_w):
+        """A rendered line, shrunk (never stretched) to fit max_w pixels."""
+        w_ = img.get_width()
+        if max_w <= 0 or w_ <= max_w:
+            return img
+        return self.scaled_now(img, max_w / w_)
+
+    def render_fit(self, font, text, color, max_w):
+        """font.render, shrunk to fit max_w (cached: the same text in the same space is scaled once)."""
+        key = ("rfit", id(font), text, color, int(max_w))
+        img = self._fit_cache.get(key)
+        if img is None:
+            if len(self._fit_cache) > 3000:
+                self._fit_cache.clear()
+            img = self._fit_cache[key] = self.fit(font.render(text, True, color), int(max_w))
+        return img
+
+    def blit_parts(self, s, font, parts, x, y, max_w):
+        """A multi-coloured line [(text, colour), ...], shrunk as a whole to fit max_w."""
+        imgs = [font.render(t, True, c) for t, c in parts]
+        total = sum(i.get_width() for i in imgs)
+        k = min(1.0, max_w / total) if total else 1.0
+        for img in imgs:
+            if k < 1.0:
+                img = self.scaled_now(img, k)
+            s.blit(img, (x, y))
+            x += img.get_width()
+
     def center_text(self, s, font, text, y, color):
-        img = font.render(text, True, color)
-        sh = font.render(text, True, (0, 0, 0))
+        img = self.render_fit(font, text, color, W - sc(30))
+        sh = self.render_fit(font, text, (0, 0, 0), W - sc(30))
         r = img.get_rect(center=(W / 2, y))
         s.blit(sh, r.move(sc(2), sc(2)))
         s.blit(img, r)
@@ -2750,18 +2805,15 @@ class Game:
         self.panel(s, rect, alpha)
         pygame.draw.rect(s, su.color, (x, y, sc(4), h))
         cy = y + sc(6)
+        room = rect.w - sc(24)
         if title:
-            s.blit(self.small.render(title, True, (255, 220, 120)), (x + sc(12), cy))
+            s.blit(self.render_fit(self.small, title, (255, 220, 120), room), (x + sc(12), cy))
             cy += sc(20)
         for f, txt, col in lines:
             if isinstance(txt, list):          # multi-coloured line: [(text, colour), ...]
-                xx = x + sc(12)
-                for part, pc in txt:
-                    img = f.render(part, True, pc)
-                    s.blit(img, (xx, cy))
-                    xx += img.get_width()
+                self.blit_parts(s, f, txt, x + sc(12), cy, room)
             else:
-                s.blit(f.render(txt, True, col), (x + sc(12), cy))
+                s.blit(self.render_fit(f, txt, col, room), (x + sc(12), cy))
             cy += f.get_height() + sc(2)
         params = [(k_, v_) for k_, v_ in SU.KINDS[su.kind]["params"].items()
                   if not (su.kind == "battery" and k_ == ("dmg" if su.elem == "revive" else "heal"))]
@@ -2939,25 +2991,22 @@ class Game:
         widest = max(sum(f.size(p_)[0] for p_, _ in t_) if isinstance(t_, list) else f.size(t_)[0] for f, t_, _ in lines)
         if title:
             widest = max(widest, self.small.size(title)[0])
-        wdt = max(sc(370), widest + sc(24))          # cards grow to fit long lines instead of spilling over
+        wdt = max(sc(370), min(widest + sc(24), min(sc(520), W - sc(20))))   # grow a little for long lines, then shrink them
         rect = pygame.Rect(x, y, wdt, h)
+        room = wdt - sc(24)
         self.panel(s, rect, alpha or 125)
         pygame.draw.rect(s, wp.color, (x, y, sc(4), h))
         cy = y + sc(6)
         if title:
-            s.blit(self.small.render(title, True, (255, 220, 120)), (x + sc(12), cy))
+            s.blit(self.render_fit(self.small, title, (255, 220, 120), room), (x + sc(12), cy))
             cy += sc(20)
         for f, txt, col in lines:
             if isinstance(txt, list):          # multi-coloured line: [(text, colour), ...]
-                xx = x + sc(12)
-                for part, pc in txt:
-                    img = f.render(part, True, pc)
-                    s.blit(img, (xx, cy))
-                    xx += img.get_width()
+                self.blit_parts(s, f, txt, x + sc(12), cy, room)
             elif isinstance(col, tuple) and col and col[0] == "tier":
-                s.blit(self.tier_text(f, txt, col[1], col[2]), (x + sc(10), cy - 2))
+                s.blit(self.fit(self.tier_text(f, txt, col[1], col[2]), room + sc(4)), (x + sc(10), cy - 2))
             else:
-                s.blit(f.render(txt, True, col), (x + sc(12), cy))
+                s.blit(self.render_fit(f, txt, col, room), (x + sc(12), cy))
             cy += f.get_height() + sc(2)
         cx = x + sc(12)
         for i, (lbl, val) in enumerate(stats):
@@ -3014,7 +3063,7 @@ class Game:
                 elif su.deployed is not None:
                     st_txt, st_col = "DEPLOYED %d/%d" % (max(0, su.deployed.hp), su.p["hp"]), (170, 220, 120)
                 else:
-                    st_txt, st_col = "[F / B] DEPLOY", (200, 200, 160)
+                    st_txt, st_col = "[B] DEPLOY" if self.on_pad(p) else "[F] DEPLOY", (200, 200, 160)
                 im_ = self.small.render(st_txt, True, st_col)
                 s.blit(im_, (x + bw - im_.get_width(), by))
             by += sc(22)
@@ -3047,12 +3096,12 @@ class Game:
             txt = "INF" if inf else "%d / %d" % (wp.ammo, wp.st["mag"])
             s.blit(self.ammo_font.render(txt, True, (240, 240, 240) if wp.ammo or inf else (255, 80, 70)), (ax, ay - sc(4)))
         other = p.weapons[1 - p.cur]
-        s.blit(self.small.render("[Q / Y]  %s" % other.name if p.idx == 0 else "[Y]  %s" % other.name, True,
+        s.blit(self.small.render("%s  %s" % ("[Y]" if self.on_pad(p) else "[Q]", other.name), True,
                                  tuple(int(c_ * 0.7) for c_ in other.color)), (ax, oy_))
         # a barrel / your turret in reach: say what E / A will do with it
         tg = getattr(w, "pickup_by", {}).get(p.idx)
         if tg is not None and tg[0] in ("barrel", "turret") and p.alive:
-            key = "[E / A]" if p.idx == 0 else "[A]"
+            key = "[A]" if self.on_pad(p) else "[E]"
             if tg[0] == "barrel":
                 bx_, by_ = tg[1][0] + 0.5, tg[1][1] + 0.5
                 elem = w.barrel_kind.get(tg[1], "chem")
@@ -3063,10 +3112,10 @@ class Game:
                 if p.gear[p.sel] is None:
                     txt, col = "%s  PACK UP %s  ->  slot %d" % (key, tg[1].mod.label, p.sel + 1), (170, 230, 140)
                 else:
-                    txt, col = "Select an empty D-pad slot to pack up the %s" % tg[1].mod.label, (255, 170, 130)
+                    txt, col = "Select an empty slot (%s) to pack up the %s" % ("D-PAD" if self.on_pad(p) else "1-4", tg[1].mod.label), (255, 170, 130)
             ox, oy = self.last_o
             gx, gy = to_screen(bx_, by_, 1.6)
-            img = self.font.render(txt, True, col)
+            img = self.render_fit(self.font, txt, col, W - sc(40))
             r_ = img.get_rect(midbottom=(gx + ox, gy + oy - sc(8)))
             self.panel(s, r_.inflate(sc(14), sc(8)), 190)
             s.blit(img, r_)
@@ -3078,7 +3127,7 @@ class Game:
             cx, cy = gx + ox + (sc(30) if not right else -sc(400)), gy + oy - sc(190)
             cx = min(max(sc(10), cx), W - sc(385))
             cy = min(max(sc(70), cy), H - sc(260))
-            key = "[E / A]" if p.idx == 0 else "[A]"
+            key = "[A]" if self.on_pad(p) else "[E]"
             who = (self.pname(p) + " ") if len(w.players) > 1 else ""
             if lt.kind == "support":
                 free = next((i for i, g in enumerate(p.gear) if g is None), None)
@@ -3162,9 +3211,9 @@ class Game:
         pygame.draw.rect(s, (255, 230, 120), rect.inflate(sc(6), sc(6)), max(2, sc(3)))
         su = p.gear[k]
         if su is not None:
-            nm = self.small_text(su.label, (255, 230, 120), 0.75)
+            nm = self.fit(self.small_text(su.label, (255, 230, 120), 0.75), sc(220))
             s.blit(nm, (cx - nm.get_width() // 2, cy - b * 1.5 - sc(10) - nm.get_height()))
-        hint = self.small_text("D-PAD / 1-4 select   F / B use", (120, 125, 140), 0.75)
+        hint = self.small_text("D-PAD select   B / RB use" if self.on_pad(p) else "1-4 select   F use", (120, 125, 140), 0.75)
         s.blit(hint, (cx - hint.get_width() // 2, cy + b * 1.5 + sc(10)))
 
     def draw_hud(self, s):
@@ -3415,13 +3464,14 @@ class Game:
         self.draw_menu_items(s)
         if page == "settings":
             self.draw_title_settings(s)
-            hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   ESC / B back"
+            hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   %s back" % ("B" if self.on_pad() else "ESC")
         else:
             key = self.page_items(page)[self.menu_i][0]
             if key == "quit_title" and self.time - self._quit_arm < 3.0:
                 self.center_text(s, self.font, "This run will end. Select it again to confirm." if self.net is None else
                                  "Select it again to leave the game.", H - sc(48), (255, 140, 120))
-            hint = "UP / DOWN choose   -   ENTER / A select   -   ESC / B resume   -   TAB / SELECT gear"
+            hint = ("D-PAD choose   -   A select   -   B resume   -   SELECT gear" if self.on_pad() else
+                    "UP / DOWN choose   -   ENTER select   -   ESC resume   -   TAB gear")
         self.center_text(s, self.small, hint, H - sc(14), (200, 190, 140))
 
     def title_go(self, page):
@@ -3738,10 +3788,11 @@ class Game:
         self.draw_menu_items(s)
         if self.title_msg[1] > 0:
             self.center_text(s, self.mid, self.title_msg[0], H - sc(76) if page != "local" else sc(150), (255, 140, 120))
-        back = "ESC quit" if page == "main" else "ESC / B back"
-        hint = "UP / DOWN choose   -   ENTER / A select   -   " + back
+        pad = self.on_pad()
+        back = ("" if page == "main" else "B back") if pad else ("ESC quit" if page == "main" else "ESC back")
+        hint = ("D-PAD choose   -   A select" if pad else "UP / DOWN choose   -   ENTER select") + ("   -   " + back if back else "")
         if page == "settings":
-            hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   " + back
+            hint = ("D-PAD choose   -   LEFT / RIGHT change" if pad else "UP / DOWN choose   -   LEFT / RIGHT change") + "   -   " + back
         elif page == "local":
             hint = ("LEFT / RIGHT your body" + (" (each player on their own controller)" if len(self.inputs) > 1 else "")
                     + "   -   UP / DOWN choose   -   ENTER / A select   -   " + back)
@@ -3758,9 +3809,9 @@ class Game:
             col = (255, 255, 255) if on else (165, 170, 185)
             f = self.font if page == "settings" else self.mid
             if page == "settings" and key in self.SETTINGS:
-                img = f.render(label, True, col)
-                s.blit(img, (r.x + sc(16), r.centery - img.get_height() / 2))
                 vx = r.right - sc(150)
+                img = self.render_fit(f, label, col, vx - sc(40) - (r.x + sc(16)))
+                s.blit(img, (r.x + sc(16), r.centery - img.get_height() / 2))
                 if key in ("sound", "music"):
                     v = self.sound_vol if key == "sound" else self.music_vol
                     for k in range(10):
@@ -3780,7 +3831,7 @@ class Game:
                     col = (255, 200, 120) if on else (220, 160, 90)
                 elif key == "quit_title" and self.time - self._quit_arm < 3.0:
                     label, col = label + " - SURE?", (255, 140, 120)
-                img = f.render(label, True, col)
+                img = self.render_fit(f, label, col, r.w - sc(20))
                 s.blit(img, img.get_rect(center=r.center))
 
     def draw_title_main(self, s):
