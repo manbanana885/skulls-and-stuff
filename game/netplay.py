@@ -19,7 +19,7 @@ from assets import dir_index
 from world import World, Particle, screen_to_world_dir, resolve, FX_EVENTS
 
 SNAP_EVERY = 2            # host frames per snapshot (60 fps -> 30 a second)
-VIEW = 26                 # tiles around a guest's player that its snapshots cover
+VIEW = 20                 # tiles around a guest's player that its snapshots cover (the screen reaches ~16 at its corners)
 MAX_BACKLOG = 128 * 1024  # a guest this far behind skips snapshots until it catches up (effects still queue)
 LOBBY_EVERY = 0.5
 HELLO_WITHIN = 5.0         # seconds a new connection gets to prove it knows the game name
@@ -415,13 +415,15 @@ class HostSession:
             snap["_g"] = gstate
             snap["_ack"] = acks.get(gu.slot, 0)
             snap["_ev"] = gu.pending
-            gu.pending = []
             try:
                 raw = net.pack_pair(objs, snap, w, refs)
             except Exception as ex:          # never let one odd object kill the session
-                print("net: snapshot failed:", ex)
+                if not getattr(self, "_snap_warned", False):
+                    print("net: snapshot failed:", ex)
+                    self._snap_warned = True
                 gu.od = {}
-                continue
+                continue                     # its effects / terrain edits stay queued for the next one
+            gu.pending = []
             gu.conn.send_delta("S", raw)
 
     def obj_delta(self, gu, lst, refs, seen):

@@ -291,6 +291,15 @@ BOSS_HP = 0.8                 # boss health multiplier (rebalance: bosses 20% so
 
 
 class Boss:
+    # host-only: the running attack is a generator (it can't travel, and guests only draw the boss)
+    NET_SKIP = {"gen": None}
+
+    def __getattr__(self, name):          # only reached when the attribute is missing (a guest's copy)
+        try:
+            return Boss.NET_SKIP[name]
+        except KeyError:
+            raise AttributeError(name) from None
+
     def __init__(self, kind, x, y, depth):
         sp = BE.BOSSES[kind]
         self.kind, self.sp, self.title = kind, sp, sp["title"]
