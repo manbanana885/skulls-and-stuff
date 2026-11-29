@@ -465,3 +465,4 @@ check(until(lambda: guest.net is None) and guest.state == "title" and guest.titl
 
 print()
 print("FAILED:", FAILED or "none")
+sys.exit(1 if FAILED else 0)  # a failure fails the run (exit code), not just the printout

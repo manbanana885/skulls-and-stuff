@@ -33,3 +33,4 @@ for i,arch in enumerate(("jet_napalm","jet_cryo","jet_rad")):
     print("%-11s %s: monster took %.0f, puddles %d (max radius %.2f), player standing in it 1s lost %.1f, frozen=%s" % (arch, WP.ARCH[arch]["label"], 1e6-e.hp, len(pools), max(h[2] for h in pools) if pools else 0, hp0-p.hp, getattr(e,'frozen',0)>0))
     if not (1e6-e.hp>0 and pools and hp0>p.hp): fails.append(arch)
 pygame.image.save(out,SP+"/jets.png"); print("FAILED", fails or "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout

@@ -181,3 +181,4 @@ g.draw()
 pygame.image.save(g.screen, os.path.join(out, "reactor_crater.png"))
 print()
 print("FAILED:", fails if fails else "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout

@@ -153,3 +153,4 @@ badm = [k for k, (a, b) in hurt_by.items() if b <= 0 and not k.startswith(("wind
 print("no player damage:", bad)
 print("no monster damage:", badm)
 print("ERRORS", errors)
+sys.exit(1 if errors else 0)  # a failure fails the run (exit code), not just the printout

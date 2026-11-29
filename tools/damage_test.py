@@ -203,14 +203,23 @@ for mod, lo_kind, hi_kind in (("penetrating", "zombie", "drone"), ("expanding", 
 wpn = WP.generate(1, random.Random(3), arch="carbine")
 WP.MOD_BY_KEY["penetrating"]["fn"](wpn.st)
 check(wpn.st["pierce"] >= 2, "penetrating core adds pierce (%d)" % wpn.st["pierce"])
-tally = {None: 0, "pen": 0, "exp": 0}
-for i in range(4000):
-    wq = WP.generate(1, random.Random(i), arch=random.Random(i).choice(["pistol", "smg", "carbine", "assault"]), rarity=0)
-    tally[wq.st["ammo"]] += 1
-    assert not {"penetrating", "expanding"} & {m["key"] for m in wq.mods}
-print("  ammo on 4000 common bullet guns: standard %d, penetrating %d, expanding %d" % (tally[None], tally["pen"], tally["exp"]))
-check(abs(tally["pen"] / 4000 - 0.25) < 0.03 and abs(tally["exp"] / 4000 - 0.25) < 0.03,
-      "every bullet gun (commons too) rolls an ammo type: ~50/25/25, separate from bonus mods")
+# special ammo is one of a gun's rolls (loot rebalance): none on Commons, more often the higher the tier,
+# Penetrating and Expanding about evenly, and never as an ordinary bonus mod on top
+share, split, bonus = {}, {"pen": 0, "exp": 0}, 0
+for rar in (0, 1, 2, 3, 4):
+    n_ammo = 0
+    for i in range(1500):
+        r_ = random.Random(i)
+        wq = WP.generate(1, r_, arch=r_.choice(["pistol", "smg", "carbine", "assault"]), rarity=rar)
+        if wq.st["ammo"]:
+            n_ammo += 1
+            split[wq.st["ammo"]] += 1
+        bonus += bool({"penetrating", "expanding"} & {m["key"] for m in wq.mods})
+    share[rar] = n_ammo / 1500
+print("  special ammo by tier: " + ", ".join("%s %.0f%%" % (WP.RARITY[r_][0], s * 100) for r_, s in share.items()))
+check(share[0] == 0 and all(share[r_] < share[r_ + 1] for r_ in range(4)) and bonus == 0
+      and 0.4 < split["pen"] / max(1, split["pen"] + split["exp"]) < 0.6,
+      "special ammo is a roll: none on Commons, commoner up the tiers, pen / exp about even, never a bonus mod")
 check(all(WP.generate(1, random.Random(i), arch=a, rarity=2).st["ammo"] is None for i in range(200) for a in ("railgun", "saw", "rocket")),
       "railgun, saws and explosives never get an ammo type")
 w, p = fresh()
@@ -299,3 +308,4 @@ g.draw()
 pygame.image.save(g.screen, os.path.join(out, "damage_feedback_and_card.png"))
 print()
 print("FAILED:", fails if fails else "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout
