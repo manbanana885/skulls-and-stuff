@@ -21,6 +21,8 @@ CHARS = {
                      sparks=False),
 }
 ORDER = ["skelebot", "canbot", "mutant"]
+# what each body starts a run with: (main gun, sidearm), plain Common guns
+STARTING = {"skelebot": ("carbine", "pistol"), "canbot": ("chem", "pistol"), "mutant": ("shotgun_2", "pistol")}
 PLAYER_SCALE = 0.5
 
 # what kind of damage enemy projectiles deal to players
