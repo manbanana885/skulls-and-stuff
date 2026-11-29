@@ -319,6 +319,63 @@ check(guest.world.level.solid[L.i(wx, wy)] == 1, "a new wall shows up for the gu
 host.world.breach(wx + 0.5, wy + 0.5, 2.0)
 frames(4)
 check(guest.world.level.solid[L.i(wx, wy)] == host.world.level.solid[L.i(wx, wy)] != 1, "and its breach too")
+# a real breach in the level's walls: the guest must draw exactly the walls the host draws
+GL = guest.world.level
+walls = [(x, y) for y in range(2, L.H - 2) for x in range(2, L.W - 2) if L.solid[L.i(x, y)] == 1 and L.edge[L.i(x, y)]
+         and abs(x - hp1.x) + abs(y - hp1.y) < 14]
+bx, by = walls[0]
+host.world.breach(bx + 0.5, by + 0.5, 2.5)
+frames(6)
+def drawn_walls(lv):
+    """Wall cells that border open space - what the renderer draws - worked out afresh from the map."""
+    out = set()
+    for y_ in range(lv.H):
+        for x_ in range(lv.W):
+            if lv.solid[lv.i(x_, y_)] == 1 and any(0 <= x_ + a < lv.W and 0 <= y_ + b < lv.H and lv.solid[lv.i(x_ + a, y_ + b)] != 1
+                                                   for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                out.add((x_, y_))
+    return out
+
+
+near_b = {(x_, y_) for x_ in range(bx - 5, bx + 6) for y_ in range(by - 5, by + 6)}
+want = drawn_walls(GL)
+have = {(x_, y_) for y_ in range(GL.H) for x_ in range(GL.W) if GL.solid[GL.i(x_, y_)] == 1 and GL.edge[GL.i(x_, y_)]}
+check(bytes(GL.solid) == bytes(L.solid) and (want & near_b) == (have & near_b) and {c for c in want if c in near_b},
+      "after a breach the guest draws exactly the walls the host does (exposed walls appear, gone ones vanish)")
+
+print("== a boss fight reaches the guest")
+from bosses import Boss  # noqa: E402
+hw = host.world
+hp1 = next(p for p in hw.players if p.idx == 1)
+boss = Boss("necroking", hp1.x + 5, hp1.y, 3)
+boss.hp = boss.maxhp = 1e9
+boss.awake = True
+hw.bosses = [boss]
+attacking, packed_mid_attack = 0, None
+for f in range(150):                     # 2.5 s of a boss fight
+    for p in hw.players:
+        p.hp, p.alive = p.max_hp, True
+    frames(1)
+    if boss.gen is not None:             # mid-attack: its attack is a generator, which can't travel
+        attacking += 1
+        if packed_mid_attack is None:
+            try:
+                net.pack(hw.bosses, hw)
+                packed_mid_attack = True
+            except Exception as ex:
+                packed_mid_attack = str(ex)
+gb_ = guest.world.bosses[0] if guest.world.bosses else None
+check(attacking and packed_mid_attack is True, "a boss mid-attack can be sent to guests (%s)" % packed_mid_attack)
+check(gb_ is not None and math.hypot(gb_.x - boss.x, gb_.y - boss.y) < 0.5,
+      "and the guest's boss follows the host's (%.2f tiles apart)" % (math.hypot(gb_.x - boss.x, gb_.y - boss.y) if gb_ else 99))
+L = hw.level
+walls = [(x, y) for y in range(2, L.H - 2) for x in range(2, L.W - 2) if L.solid[L.i(x, y)] == 1 and L.edge[L.i(x, y)]
+         and abs(x - hp1.x) + abs(y - hp1.y) < 14]
+hw.breach(walls[-1][0] + 0.5, walls[-1][1] + 0.5, 2.5)      # a boss smashing a wall
+frames(6)
+check(bytes(guest.world.level.solid) == bytes(L.solid), "and the wall it smashes is gone on the guest's screen too")
+hw.bosses = []
+frames(2)
 
 print("== more guests drop in mid-game; a fifth is turned away")
 extra = []
