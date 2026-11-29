@@ -144,6 +144,10 @@ class Trap:
     def hit(self, w, dmg, vx=0.0, vy=0.0):
         pass
 
+    def cosmetic(self, w, dt):
+        """Steady effects made from the trap's state; runs on the host and on net guests (World.trap_fx)."""
+        pass
+
 
 # ---------------------------------------------------------------- spikes
 class Spikes(Trap):
@@ -222,11 +226,7 @@ class Saw(Trap):
             self.dir = -self.dir
         self.x = self.a[0] + (self.b[0] - self.a[0]) * self.u
         self.y = self.a[1] + (self.b[1] - self.a[1]) * self.u
-        from world import Particle
-        if rnd.random() < dt * 14:
-            dx, dy = (1, 0) if self.axis == 0 else (0, 1)
-            w.add(Particle("spark", self.x - dx * self.dir * 0.3, self.y - dy * self.dir * 0.3, 0.1, -dx * self.dir * rnd.uniform(2, 5) + rnd.uniform(-1, 1),
-                           -dy * self.dir * rnd.uniform(2, 5) + rnd.uniform(-1, 1), rnd.uniform(1, 3), 0.3, (255, 220, 140), 2))
+        w.trap_fx(self, dt)
         if self.near_player(w, 6) and rnd.random() < dt * 2.5:
             w.snd("trap_saw", self.x, self.y, 0.5)
         for e in enemies_in(w, self.x, self.y, 0.42):
@@ -238,6 +238,17 @@ class Saw(Trap):
 
 
 # ---------------------------------------------------------------- liquid pools
+def _saw_fx(self, w, dt):
+    from world import Particle
+    if rnd.random() < dt * 14:
+        dx, dy = (1, 0) if self.axis == 0 else (0, 1)
+        w.add(Particle("spark", self.x - dx * self.dir * 0.3, self.y - dy * self.dir * 0.3, 0.1, -dx * self.dir * rnd.uniform(2, 5) + rnd.uniform(-1, 1),
+                       -dy * self.dir * rnd.uniform(2, 5) + rnd.uniform(-1, 1), rnd.uniform(1, 3), 0.3, (255, 220, 140), 2))
+
+
+Saw.cosmetic = _saw_fx
+
+
 class Pool(Trap):
     def __init__(self, style, cells):
         cx = sum(c[0] for c in cells) / len(cells) + 0.5
@@ -254,15 +265,7 @@ class Pool(Trap):
         super().update(w, dt)
         from world import Particle
         self.snd_t -= dt
-        cells = list(self.cells)
-        for _ in range(2):
-            if rnd.random() < dt * len(cells) * 0.4:
-                cx, cy = rnd.choice(cells)
-                x, y = cx + rnd.random(), cy + rnd.random()
-                if self.style == "lava":
-                    w.add(Particle("fire", x, y, 0.05, 0, 0, rnd.uniform(0.5, 1.5), 0.5, (255, 120, 30), rnd.uniform(6, 12)))
-                elif self.style != "mud":
-                    w.add(Particle("glow", x, y, 0.03, 0, 0, rnd.uniform(0.3, 0.8), 0.6, self.hi, 2))
+        w.trap_fx(self, dt)
         for p in w.players:
             if p.alive and self.inside(p.x, p.y):
                 if self.fx == "mire":
@@ -287,6 +290,52 @@ class Pool(Trap):
 
 
 # ---------------------------------------------------------------- vents / geysers
+def _pool_fx(self, w, dt):
+    from world import Particle
+    cells = list(self.cells)
+    for _ in range(2):
+        if cells and rnd.random() < dt * len(cells) * 0.4:
+            cx, cy = rnd.choice(cells)
+            x, y = cx + rnd.random(), cy + rnd.random()
+            if self.style == "lava":
+                w.add(Particle("fire", x, y, 0.05, 0, 0, rnd.uniform(0.5, 1.5), 0.5, (255, 120, 30), rnd.uniform(6, 12)))
+            elif self.style != "mud":
+                w.add(Particle("glow", x, y, 0.03, 0, 0, rnd.uniform(0.3, 0.8), 0.6, self.hi, 2))
+
+
+Pool.cosmetic = _pool_fx
+
+
+def _vent_fx(self, w, dt):
+    from world import Particle
+    st = self.state()
+    x, y = self.x, self.y
+    if st == "warn" and rnd.random() < dt * 10:
+        c = {"steam": (200, 200, 210), "fire": (255, 140, 40), "gas": (150, 175, 40), "geyser": (90, 85, 40)}[self.style]
+        w.add(Particle("smoke", x + rnd.uniform(-0.3, 0.3), y + rnd.uniform(-0.3, 0.3), 0.1, 0, 0, 0.8, 0.6, c, 0.15))
+    if st != "blast":
+        return
+    if self.style == "steam":
+        for _ in range(3):
+            if rnd.random() < dt * 30:
+                w.add(Particle("smoke", x + rnd.uniform(-0.2, 0.2), y + rnd.uniform(-0.2, 0.2), 0.2, rnd.uniform(-0.3, 0.3),
+                               rnd.uniform(-0.3, 0.3), rnd.uniform(3, 5), rnd.uniform(0.6, 1.0), (215, 215, 225), rnd.uniform(0.2, 0.35)))
+    elif self.style == "fire":
+        for _ in range(3):
+            if rnd.random() < dt * 30:
+                w.add(Particle("fire", x + rnd.uniform(-0.2, 0.2), y + rnd.uniform(-0.2, 0.2), 0.2, rnd.uniform(-0.4, 0.4),
+                               rnd.uniform(-0.4, 0.4), rnd.uniform(3, 6), rnd.uniform(0.4, 0.7), (255, 130, 30), rnd.uniform(12, 22)))
+    elif self.style == "gas":
+        if rnd.random() < dt * 20:
+            w.add(Particle("smoke", x, y, 0.2, rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(1, 2), 1.0, (150, 175, 40), 0.3))
+    else:   # geyser
+        for _ in range(3):
+            if rnd.random() < dt * 30:
+                a = rnd.random() * math.tau
+                s = rnd.uniform(0.5, 2)
+                w.add(Particle("blood", x, y, 0.3, math.cos(a) * s, math.sin(a) * s, rnd.uniform(5, 8), 1.2, (85, 80, 35), rnd.uniform(3, 6)))
+
+
 class Vent(Trap):
     def __init__(self, style, x, y):
         super().__init__("vent", style, x, y)
@@ -308,9 +357,7 @@ class Vent(Trap):
         from world import Particle
         st = self.state()
         x, y = self.x, self.y
-        if st == "warn" and rnd.random() < dt * 10:
-            c = {"steam": (200, 200, 210), "fire": (255, 140, 40), "gas": (150, 175, 40), "geyser": (90, 85, 40)}[self.style]
-            w.add(Particle("smoke", x + rnd.uniform(-0.3, 0.3), y + rnd.uniform(-0.3, 0.3), 0.1, 0, 0, 0.8, 0.6, c, 0.15))
+        w.trap_fx(self, dt)
         if st != "blast":
             return
         cyc = int(self.t / self.period)
@@ -319,16 +366,8 @@ class Vent(Trap):
             if self.near_player(w, 9):
                 w.snd("trap_vent" if self.style != "geyser" else "bubble", x, y, 0.9)
         if self.style == "steam":
-            for _ in range(3):
-                if rnd.random() < dt * 30:
-                    w.add(Particle("smoke", x + rnd.uniform(-0.2, 0.2), y + rnd.uniform(-0.2, 0.2), 0.2, rnd.uniform(-0.3, 0.3),
-                                   rnd.uniform(-0.3, 0.3), rnd.uniform(3, 5), rnd.uniform(0.6, 1.0), (215, 215, 225), rnd.uniform(0.2, 0.35)))
             self.harm(w, x, y, 0.6, 10, 20, knock=11, cd=0.5)
         elif self.style == "fire":
-            for _ in range(3):
-                if rnd.random() < dt * 30:
-                    w.add(Particle("fire", x + rnd.uniform(-0.2, 0.2), y + rnd.uniform(-0.2, 0.2), 0.2, rnd.uniform(-0.4, 0.4),
-                                   rnd.uniform(-0.4, 0.4), rnd.uniform(3, 6), rnd.uniform(0.4, 0.7), (255, 130, 30), rnd.uniform(12, 22)))
             self.harm(w, x, y, 0.6, 14, 22, knock=6, cd=0.4)
             for e in enemies_in(w, x, y, 0.6):
                 e.burn = max(e.burn, 2.5)
@@ -341,14 +380,7 @@ class Vent(Trap):
                 self.gas_t = 0.22
                 a = rnd.random() * math.tau
                 w.add_gas(x + math.cos(a) * 0.3, y + math.sin(a) * 0.3, 9, math.cos(a) * 6, math.sin(a) * 6)
-            if rnd.random() < dt * 20:
-                w.add(Particle("smoke", x, y, 0.2, rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(1, 2), 1.0, (150, 175, 40), 0.3))
         else:   # geyser
-            for _ in range(3):
-                if rnd.random() < dt * 30:
-                    a = rnd.random() * math.tau
-                    s = rnd.uniform(0.5, 2)
-                    w.add(Particle("blood", x, y, 0.3, math.cos(a) * s, math.sin(a) * s, rnd.uniform(5, 8), 1.2, (85, 80, 35), rnd.uniform(3, 6)))
             if self.harm(w, x, y, 0.65, 9, 18, knock=15, cd=0.5):
                 pass
             if rnd.random() < dt * 3:
@@ -359,6 +391,9 @@ class Vent(Trap):
 REACTOR_RADIUS = 12.0     # tiles flattened when a reactor goes up
 REACTOR_FUSE = 4.5        # seconds of warning (chain reactions: REACTOR_CHAIN)
 REACTOR_CHAIN = 1.5
+
+
+Vent.cosmetic = _vent_fx
 
 
 class Reactor(Trap):

@@ -196,7 +196,8 @@ In a net game everyone has their own screen and camera, and the co-op leash is o
 your menu (inventory), but the game keeps running for everyone while it's open. ESC opens the pause menu, where
 **Leave Net Game** takes you out (it asks twice).
 If the host leaves, the game ends for everyone. The host runs the game, so the host's computer and
-connection matter most. Each guest uses about 30-60 KB/s.
+connection matter most. Each guest uses about 30-40 KB/s in a fight (up to ~75 KB/s in a big crowd): blood,
+gibs, sparks and explosions aren't sent but drawn by each computer itself, at its own demand mode.
 
 ## Rebuild assets
 

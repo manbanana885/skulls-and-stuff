@@ -16,7 +16,7 @@ import net
 import sfx
 import characters as CH
 from assets import dir_index
-from world import World, Particle, screen_to_world_dir, resolve
+from world import World, Particle, screen_to_world_dir, resolve, FX_EVENTS
 
 SNAP_EVERY = 2            # host frames per snapshot (60 fps -> 30 a second)
 VIEW = 26                 # tiles around a guest's player that its snapshots cover
@@ -33,12 +33,12 @@ GUEST_KINDS = {"h", "i", "c", "q"}
 # World attributes guests never get in snapshots (local-only, rebuilt, or sent separately)
 EXCLUDE = {"level", "particles", "gibs", "decals", "grid", "flow", "flow_tile", "explored", "explore_dirty", "explore_t",
            "blocked", "net_events", "actor", "local_idx", "show_numbers", "free_roam", "dot_targets", "shootables",
-           "near_loot"}
+           "near_loot", "_fx_skip", "_fx_depth"}
 CULL = ("enemies", "projs", "spawners", "traps", "loot")
 MUTABLE = (list, dict, set, bytearray)
 _NOPE = object()
 # ... and never in the full-world message either
-FULL_SKIP = {"particles", "gibs", "decals", "grid", "flow", "flow_tile", "net_events", "actor", "blocked"}
+FULL_SKIP = {"particles", "gibs", "decals", "grid", "flow", "flow_tile", "net_events", "actor", "blocked", "_fx_skip", "_fx_depth"}
 
 
 class RemoteInput:
@@ -351,12 +351,14 @@ class HostSession:
         w = g.world
         ev = w.net_events or []
         w.net_events = []
-        parts = [p for p in w.particles if id(p) not in self.seen_p]
+        skip = w._fx_skip                     # made by cosmetic helpers: guests got an "fx" event and make their own
+        parts = [p for p in w.particles if id(p) not in self.seen_p and id(p) not in skip]
         self.seen_p = {id(p) for p in w.particles}
-        gibs = [q for q in w.gibs if id(q) not in self.seen_g]
+        gibs = [q for q in w.gibs if id(q) not in self.seen_g and id(q) not in skip]
         self.seen_g = {id(q) for q in w.gibs}
-        decals = [d_ for d_ in w.decals if id(d_) not in self.seen_d]   # only new ones (the host's renderer clears the list
-        self.seen_d = {id(d_) for d_ in w.decals}                       # as it bakes them, but don't rely on that)
+        decals = [d_ for d_ in w.decals if id(d_) not in self.seen_d and id(d_) not in skip]   # only new ones (the host's
+        self.seen_d = {id(d_) for d_ in w.decals}                       # renderer clears the list as it bakes them)
+        skip.clear()
         diff = self.level_diff(w)
         for gu in self.guests:
             if not gu.in_game:
@@ -367,7 +369,14 @@ class HostSession:
             if diff:
                 q.append(("lv", diff))
             for e in ev:
-                if e[0] != "s" or abs(e[2] - fx) < 30 and abs(e[3] - fy) < 30:
+                if e[0] == "fx":                   # cosmetic: only for guests close enough to see it
+                    a = e[2]
+                    if len(a) >= 2 and isinstance(a[0], (int, float)) and (abs(a[0] - fx) > VIEW or abs(a[1] - fy) > VIEW):
+                        continue
+                    if e[1] == "gibs_from" and len(a) >= 3 and (abs(a[1] - fx) > VIEW or abs(a[2] - fy) > VIEW):
+                        continue
+                    q.append(e)
+                elif e[0] != "s" or abs(e[2] - fx) < 30 and abs(e[3] - fy) < 30:
                     q.append(e)
             for p in parts:
                 if abs(p.x - fx) < VIEW and abs(p.y - fy) < VIEW:
@@ -823,6 +832,14 @@ class GuestSession:
                 w.gibs.append(e[1])
                 if len(w.gibs) > 220:
                     del w.gibs[:len(w.gibs) - 220]
+            elif k == "fx":                          # the host's cosmetic helper: run it here, at this machine's demand mode
+                if e[1] in FX_EVENTS:
+                    try:
+                        getattr(w, e[1])(*e[2], **e[3])
+                    except Exception:
+                        pass                         # a cosmetic glitch must never break the session
+                if len(w.gibs) > 220:
+                    del w.gibs[:len(w.gibs) - 220]
             elif k == "d":
                 w.decals.append(e[1])
             elif k == "s":
@@ -948,6 +965,12 @@ class GuestSession:
                 b.x, b.y = nx, ny
         for q in w.gibs:
             q.update(w, dt)
+        for e in w.enemies:                  # burning, frost, flaming skulls: made here rather than sent
+            if getattr(e, "alive", True) and hasattr(e, "st"):
+                w.enemy_fx(e, dt)
+        for t in w.traps:                    # vents, lava, saw blades: likewise
+            if getattr(t, "alive", True):
+                w.trap_fx(t, dt)
         w.particles = [q for q in w.particles if q.update(w, dt)]
         w.shake = max(0.0, w.shake - dt * 30)
         w.hurt_flash = max(0.0, w.hurt_flash - dt)
