@@ -1495,10 +1495,14 @@ class Game:
                 n += 1
                 items.append((key, n, img, gx - sp.ax, gy - sp.ay + bob - sc(26)))
             else:
-                if lt.kind == "buff":
-                    sp = spr["power"]
+                if lt.kind == "buff":                 # a screaming skull and crossbones in the power-up's colour
+                    sp = spr.get("powerup_skull") or spr["power"]
                     col = lt.item.color
-                    img = self.tinted(sp.get("idle", 0, lt.t * 10), col)
+                    img = self.tinted(sp.get("idle", 0, lt.t * 8), col)
+                    gcol = (col[0] // 2, col[1] // 2, col[2] // 2)
+                    n += 1
+                    items.append((key, n, None, lambda gx=gx, gy=gy + bob, c=gcol, ph=lt.t:
+                                  self.add_glow(gx, gy - sc(34), int(sc(56) + sc(10) * math.sin(ph * 4)), c), 0))
                 else:
                     sp = spr["health"]
                     col = (255, 60, 60)
@@ -2169,16 +2173,69 @@ class Game:
         self.screen.blit(lbl, (x - lbl.get_width() / 2, tip[1] - sc(28)))
 
     def draw_revive(self, pl, x, y):
+        """A downed player: a beam of light in their colour, a big pulsing ring to stand in, a steady label."""
+        s = self.screen
         c = self.PLAYER_COLORS[pl.idx % 4]
-        r = sc(26)
+        pulse = 0.5 + 0.5 * math.sin(self.time * 5)
+        # the beam: seen from across the room
+        h_ = sc(300)
+        bw = int(sc(12) + sc(6) * pulse)
+        beam = pygame.Surface((bw * 2, h_))
+        beam.fill((c[0] // 4, c[1] // 4, c[2] // 4))
+        s.blit(beam, (x - bw, y - h_), special_flags=pygame.BLEND_ADD)
+        core = pygame.Surface((max(2, bw // 2), h_))
+        core.fill((c[0] // 2, c[1] // 2, c[2] // 2))
+        s.blit(core, (x - bw // 4, y - h_), special_flags=pygame.BLEND_ADD)
+        self.add_glow(x, y, int(sc(70) + sc(20) * pulse), (c[0] // 3, c[1] // 3, c[2] // 3))
+        # the ring to stand in (and how far a revive has got)
+        r = int(sc(40) + sc(6) * pulse)
         rect = pygame.Rect(0, 0, r * 2, r)
         rect.center = (x, y)
-        pygame.draw.ellipse(self.screen, (c[0] // 3, c[1] // 3, c[2] // 3), rect, max(1, sc(2)))
+        pygame.draw.ellipse(s, c, rect, max(2, sc(4)))
+        inner = rect.inflate(-sc(18), -sc(9))
+        pygame.draw.ellipse(s, (c[0] // 2, c[1] // 2, c[2] // 2), inner, max(1, sc(2)))
         if pl.revive_t > 0:
-            pygame.draw.arc(self.screen, c, rect.inflate(sc(6), sc(4)), 0, math.tau * min(1.0, pl.revive_t / 2.5), max(2, sc(4)))
-        if int(self.time * 3) % 2:
-            lbl = self.small.render("%s DOWN" % self.pname(pl), True, c)
-            self.screen.blit(lbl, (x - lbl.get_width() / 2, y - sc(60)))
+            pygame.draw.arc(s, (255, 255, 255), rect.inflate(sc(10), sc(6)), 0, math.tau * min(1.0, pl.revive_t / 2.5), max(3, sc(6)))
+        lbl = self.small.render("%s DOWN  -  stand here to revive" % self.pname(pl), True, c)
+        box_ = lbl.get_rect(center=(x, y - sc(70)))
+        self.panel(s, box_.inflate(sc(12), sc(6)), 190)
+        s.blit(lbl, box_)
+
+    def draw_down_arrows(self, s):
+        """Downed teammates off the screen: an arrow at the edge pointing to them, with how far."""
+        w = self.world
+        mine = [p for p in self.local_players() if p.alive]
+        if not mine or len(w.players) < 2:
+            return
+        ox, oy = self.last_o
+        m = sc(46)
+        cx, cy = W / 2, H / 2
+        for pl in w.players:
+            if pl.alive:
+                continue
+            a_, b_ = to_screen(pl.x, pl.y)
+            sx, sy = a_ + ox, b_ + oy
+            if m < sx < W - m and m < sy < H - m:
+                continue                                  # on screen: the beam does the job
+            dx, dy = sx - cx, sy - cy
+            k = min((W / 2 - m) / abs(dx) if dx else 1e9, (H / 2 - m) / abs(dy) if dy else 1e9)
+            ex, ey = cx + dx * k, cy + dy * k
+            ang = math.atan2(dy, dx)
+            c = self.PLAYER_COLORS[pl.idx % 4]
+            pulse = 0.75 + 0.25 * math.sin(self.time * 6)
+            L_ = sc(38) * pulse
+            tip = (ex + math.cos(ang) * L_, ey + math.sin(ang) * L_)
+            pts = [tip, (ex + math.cos(ang + 2.5) * L_ * 0.8, ey + math.sin(ang + 2.5) * L_ * 0.8),
+                   (ex + math.cos(ang - 2.5) * L_ * 0.8, ey + math.sin(ang - 2.5) * L_ * 0.8)]
+            self.add_glow(ex, ey, sc(40), (c[0] // 3, c[1] // 3, c[2] // 3))
+            pygame.draw.polygon(s, (0, 0, 0), [(px_ + sc(2), py_ + sc(2)) for px_, py_ in pts])
+            pygame.draw.polygon(s, c, pts)
+            dist = min(math.hypot(pl.x - p.x, pl.y - p.y) for p in mine)
+            lbl = self.small.render("%s DOWN  %dm" % (self.pname(pl), round(dist)), True, c)
+            lx = min(max(sc(6), ex - math.cos(ang) * sc(70) - lbl.get_width() / 2), W - lbl.get_width() - sc(6))
+            ly = min(max(sc(6), ey - math.sin(ang) * sc(50) - lbl.get_height() / 2), H - lbl.get_height() - sc(6))
+            self.panel(s, pygame.Rect(lx - sc(4), ly - sc(2), lbl.get_width() + sc(8), lbl.get_height() + sc(4)), 180)
+            s.blit(lbl, (lx, ly))
 
     def draw_eels(self, e, ox, oy):
         """Snake/eel arms: chains of glowing segments with a darker core, thinning to the tip."""
@@ -3235,6 +3292,7 @@ class Game:
                                 else ("SECTOR %d   -   find the exit portal" % w.depth), True, (160, 170, 190))
         s.blit(info, (W / 2 - info.get_width() / 2, sc(38)))
         self.draw_minimap(s)
+        self.draw_down_arrows(s)
         if len(w.players) == 1 and self.state == "play" and self.net is None and int(self.time * 0.5) % 2 == 0:
             hint = self.small.render("P2: press BACK / SELECT on a controller to pick a body and join", True, (90, 200, 200))
             s.blit(hint, (W / 2 - hint.get_width() / 2, H - sc(22)))
@@ -3294,7 +3352,13 @@ class Game:
                 pygame.draw.circle(s, (150, 255, 80), mpos(sp.x, sp.y), sc(2))
         for pl in w.players:
             c = (255, 255, 255) if len(w.players) == 1 else self.PLAYER_COLORS[pl.idx % 4]
-            pygame.draw.circle(s, c if pl.alive else (90, 90, 90), mpos(pl.x, pl.y), sc(2.5))
+            if pl.alive:
+                pygame.draw.circle(s, c, mpos(pl.x, pl.y), sc(2.5))
+            else:                                        # downed: a big blinking blip, easy to spot
+                cc = self.PLAYER_COLORS[pl.idx % 4]
+                if int(self.time * 3) % 2:
+                    pygame.draw.circle(s, cc, mpos(pl.x, pl.y), sc(5))
+                pygame.draw.circle(s, cc, mpos(pl.x, pl.y), sc(8), max(1, sc(1.5)))
 
     # ------------------------------------------------------------ title: pages, settings, the story intro
     TITLE_PAGES = {

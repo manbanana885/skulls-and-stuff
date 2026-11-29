@@ -2204,6 +2204,7 @@ class World:
         dur = "" if b.permanent else "  (%.0fs)" % b.dur
         self.message("%s  -  %s%s" % (b.title, b.desc, dur), b.color)
         sfx.play("power")
+        sfx.play("voice_" + b.kind, 1.9)     # the robot narrator says what you picked up (tools/make_voice.py)
 
     def take_weapon(self, lt, p=None):
         p = p or self.player
