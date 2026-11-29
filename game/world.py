@@ -233,7 +233,7 @@ class Proj:
     """kind: bullet | pellet | slug | bolt | plasma | flame | grenade | rocket | acid"""
     __slots__ = ("kind", "x", "y", "z", "vx", "vy", "vz", "life", "dmg", "hostile", "color", "r", "pierce", "bounce",
                  "blast", "burn", "shock", "homing", "slow", "grav", "hit", "trail", "age", "maxspeed", "rad", "gas", "chill", "spin",
-                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind", "bomblets")
+                 "hurt_cd", "effect", "owner", "ox", "oy", "cone", "reach", "dtype", "acid", "ammo", "tier_leech", "spatter", "void", "tier", "smite", "smite_kind", "bomblets", "solo")
 
     def __init__(self, kind, x, y, z, vx, vy, dmg, hostile=False, life=0.9, color=(255, 220, 140), r=0.1,
                  pierce=0, bounce=0, blast=0.0, burn=0.0, shock=0, homing=0, slow=0, vz=0.0, grav=0.0, maxspeed=22.0,
@@ -261,6 +261,7 @@ class Proj:
         self.ammo = None
         self.tier_leech = 0.0
         self.bomblets = False          # Cluster grenade module: bursts into bomblets
+        self.solo = False              # Void revolver: only one of its black holes open at a time
         self.spatter = None
         self.void = 0.0
         self.tier = 0                   # the firing gun's rarity: Demonic / Eldritch / Sacred / Void rounds look their part
@@ -2155,6 +2156,7 @@ class World:
                 pr.dtype = st["dtype"]
                 pr.ammo = st["ammo"]
                 pr.void = st["void"]
+                pr.solo = bool(st["void"]) and wp.arch == "revolver"
                 pr.tier = wp.rarity
                 pr.smite, pr.smite_kind = st["smite"], st["smite_kind"]
                 if st["doom"]:
@@ -3361,7 +3363,7 @@ class World:
             x, y = x - b.vx * 0.02, y - b.vy * 0.02
         doom = b.effect == "doom"
         self.voids.append(dict(x=x, y=y, R=R, t=0.0, grow=3.2 if doom else (1.9 if b.kind == "nuke" else 1.4), collapse=0.3 if doom else 0.22,
-                               b=b, seed=rnd.random(), doom=doom, scale=2.3 if doom else 1.0))
+                               b=b, seed=rnd.random(), doom=doom, scale=2.3 if doom else 1.0, solo=b.solo))
         self.snd("portal", x, y, 1.0 if doom else 0.8)
         if doom:
             self.warnings.append([x, y, WP.DOOM_RADIUS, 3.5, 3.5, (235, 235, 255)])
@@ -3470,8 +3472,10 @@ class World:
     def impact(self, b, x, y):
         """Projectile ended at (x, y)."""
         if getattr(b, "void", 0) and not b.hostile:
-            self.open_void(b, x, y)
-            return
+            if not (b.solo and any(v.get("solo") and v["b"].owner is b.owner for v in self.voids)):
+                self.open_void(b, x, y)
+                return
+            b.void = 0                       # the Void revolver's hole is still open: this round just hits
         if getattr(b, "acid", 0) and not b.hostile and rnd.random() < b.acid:
             self.acid_puddle(x, y, b.dmg * 0.9, getattr(b, "spatter", None))
         if b.kind == "nuke":

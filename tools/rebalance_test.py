@@ -238,6 +238,28 @@ if ok:
     tr.hp = tr.max_hp * 0.5
     run(w, 2.0)
 check(ok and tr.hp > tr.max_hp * 0.54, "Self-Repair turret mends itself (%.0f%% after 2 s from 50%%)" % (100 * tr.hp / tr.max_hp if ok else 0))
+# Void revolver: one black hole at a time (other Void guns aren't limited)
+for arch in ("revolver", "grenade"):
+    w, p = fresh()
+    wp = WP.Weapon(arch, WP.VOID, 1, 3)
+    pin = []
+    for k in range(5):
+        e = Enemy("zombie", p.x + 2.5 + k * 1.2, p.y, awake=True, depth=1)
+        e.hp = 1e6
+        w.enemies.append(e)
+        pin.append((e, (e.x, e.y)))
+    p.aim = (1.0, 0.0)
+    most = 0
+    for f in range(150):
+        if f % 8 == 0:
+            w._fire_weapon(p, wp)
+        run(w, 1 / 60, pin)
+        most = max(most, len(w.voids))
+    if arch == "revolver":
+        check(most == 1, "a Void revolver never has more than one black hole open (most at once: %d)" % most)
+    else:
+        check(most > 1, "...but a Void grenade launcher still can (%d at once)" % most)
+
 card = SU.Support("sawbot", 3, 3, 21)
 g.state = "play"
 g.support_card(g.screen, card, 40, 40)
