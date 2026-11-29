@@ -2203,8 +2203,8 @@ class World:
                 p.buffs[b.kind] = [max(b.mag, cur[0]) if cur else b.mag, max(b.dur, cur[1] if cur else 0)]
         dur = "" if b.permanent else "  (%.0fs)" % b.dur
         self.message("%s  -  %s%s" % (b.title, b.desc, dur), b.color)
-        sfx.play("power")
-        sfx.play("voice_" + b.kind, 1.9)     # the robot narrator says what you picked up (tools/make_voice.py)
+        sfx.play("power", 0.6)                # the chime steps back for the announcer
+        sfx.play("voice_" + b.kind, 2.0)     # the robot announcer says what you picked up (tools/make_voice.py), full volume
 
     def take_weapon(self, lt, p=None):
         p = p or self.player

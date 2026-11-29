@@ -19,18 +19,21 @@ sys.path.insert(0, os.path.join(ROOT, "game"))
 OUT = os.path.join(ROOT, "assets", "audio", "sfx")
 
 # what the narrator says for each power-up (its on-screen title, spelled for the speech engine)
-SAY = {"overdrive": "Overdrive!", "berserk": "Berserk!", "haste": "Haste!", "aegis": "Aegis!", "leech": "Blood pact!",
-       "multishot": "Multi shot!", "infinite": "Bottomless!", "graft": "Bone graft!", "calibrate": "Calibration!"}
+SAY = {"overdrive": "Overdrive!!", "berserk": "Berserk!!", "haste": "Haste!!", "aegis": "Aegis!!", "leech": "Blood pact!!",
+       "multishot": "Multi shot!!", "infinite": "Bottomless!!", "graft": "Bone graft!!", "calibrate": "Calibration!!"}
 VOICE = "Microsoft David Desktop"
 
 
 def speak(text, path):
+    """Say it like a game-show announcer: quicker, higher, emphatic (SSML prosody / emphasis)."""
+    ssml = ('<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">'
+            '<prosody rate="+15%%" pitch="+30%%" volume="x-loud"><emphasis level="strong">%s</emphasis></prosody></speak>' % text)
     ps = ("Add-Type -AssemblyName System.Speech; "
           "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-          "try { $s.SelectVoice('%s') } catch {}; $s.Rate = -1; "
+          "try { $s.SelectVoice('%s') } catch {}; "
           "$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(22050, "
           "[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono); "
-          "$s.SetOutputToWaveFile('%s', $f); $s.Speak('%s'); $s.Dispose()" % (VOICE, path.replace("'", "''"), text.replace("'", "''")))
+          "$s.SetOutputToWaveFile('%s', $f); $s.SpeakSsml('%s'); $s.Dispose()" % (VOICE, path.replace("'", "''"), ssml.replace("'", "''")))
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True, capture_output=True)
 
 
@@ -43,7 +46,7 @@ def read_wav(path):
 
 
 def robot(x, sr):
-    deepen = 0.88                                             # a touch slower and deeper
+    deepen = 1.0                                              # (was 0.88 - slower and deeper read as bored)
     n = int(len(x) / deepen * SR / sr)
     y = np.interp(np.linspace(0, len(x) - 1, n), np.arange(len(x)), x)
     nz = np.nonzero(np.abs(y) > 0.01)[0]                      # trim the silence round it
@@ -55,10 +58,11 @@ def robot(x, sr):
     out = np.copy(y)
     for k in range(1, 4):
         out[d * k:] += y[:-d * k] * (0.45 ** k)
-    out = hp(lp(out, 5200), 160)                              # a small speaker
+    out = hp(lp(out, 5600), 180)                              # a small speaker
+    out = np.tanh(3.0 * out / (np.max(np.abs(out)) + 1e-9))  # squash it: much louder, punchier, like a hyped announcer
     out = crush(out, 9, 2)
     tail = np.zeros(int(0.12 * SR))
-    return normalize(fade_out(np.concatenate([out, tail]), 0.05), 0.92)
+    return normalize(fade_out(np.concatenate([out, tail]), 0.05), 0.98)
 
 
 def main():

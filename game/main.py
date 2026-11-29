@@ -1503,10 +1503,13 @@ class Game:
                     n += 1
                     items.append((key, n, None, lambda gx=gx, gy=gy + bob, c=gcol, ph=lt.t:
                                   self.add_glow(gx, gy - sc(20), int(sc(30) + sc(6) * math.sin(ph * 4)), c), 0))
-                else:
-                    sp = spr["health"]
-                    col = (255, 60, 60)
-                    img = sp.get("idle", 0, lt.t * 10)
+                else:                                 # health: a glowing green specimen vial with a red cross
+                    sp = spr.get("health_vial") or spr["health"]
+                    col = (90, 255, 110)
+                    img = sp.get("idle", 0, lt.t * 8)
+                    n += 1
+                    items.append((key, n, None, lambda gx=gx, gy=gy + bob, ph=lt.t:
+                                  self.add_glow(gx, gy - sc(20), int(sc(30) + sc(6) * math.sin(ph * 3)), (25, 95, 35)), 0))
                 n += 1
                 items.append((key, n, img, gx - sp.ax, gy - sp.ay + bob))
                 gc = (col[0] // 3, col[1] // 3, col[2] // 3)
