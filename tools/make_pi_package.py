@@ -92,6 +92,39 @@ def pi_files():
     pygame.image.save(icon, os.path.join(PKG, "icon.png"))
 
 
+def update_state():
+    """Record which version of each file went in (git blob ids, from this checkout's HEAD) so the Pi's first
+    in-game UPDATE only fetches what changed since, instead of every sprite. Skipped outside a git checkout."""
+    import subprocess
+    sys.path.insert(0, os.path.join(ROOT, "game"))
+    import updater as UPD
+    try:
+        head = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"]).decode().strip()
+        listing = subprocess.check_output(["git", "-C", ROOT, "ls-tree", "-r", "HEAD"]).decode().splitlines()
+    except Exception as ex:
+        print("  (no update record: %s)" % ex)
+        return 0
+    files = {}
+    for ln in listing:
+        meta, path = ln.split("	", 1)
+        sha = meta.split()[2]
+        if path.startswith(("game/", "assets/")):
+            lp = path
+        elif path.startswith("pi/") and path[3:] in UPD.PI_FILES:
+            lp = path[3:]
+        else:
+            continue
+        src = os.path.join(ROOT, path)
+        if not os.path.exists(os.path.join(PKG, lp)) or not os.path.exists(src):
+            continue
+        with open(src, "rb") as fh:
+            if sha in UPD.local_ids(fh.read()):              # packaged from the committed version (not a local edit)
+                files[lp] = sha
+    with open(os.path.join(PKG, UPD.STATE), "w") as fh:
+        json.dump({"commit": head, "files": files}, fh)
+    return len(files)
+
+
 def make_zip():
     path = os.path.join(OUT, "skulls-and-stuff-pi.zip")
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
@@ -122,6 +155,7 @@ def main():
     print(" %d sprites at half size" % n)
     pi_files()
     print(" Pi scripts and icon added")
+    print(" update record: %d files" % update_state())
     z = make_zip()
     mb = os.path.getsize(z) / 2 ** 20
     print("Done: %s (%.0f MB). Copy the zip to the Pi and follow README_PI.txt inside it." % (z, mb))

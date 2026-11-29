@@ -24,6 +24,11 @@ Play
   - If it doesn't start from the icon, run it from a terminal (above) to see why. The last error is also
     saved in  skulls-and-stuff/last_error.txt.
 
+Updating
+  Choose UPDATE on the title menu (it says UPDATE AVAILABLE when there's a newer version on GitHub). It
+  downloads only what changed, shrinks new sprites for the Pi, and keeps your save and settings. Then
+  choose RESTART NOW. You don't need to copy a new zip over any more.
+
 Net play
   The Pi can host or join net games with Windows, Mac and Linux players, as long as everyone has the
   same version of the game. Build this Pi package from the same copy of the game your friends have.

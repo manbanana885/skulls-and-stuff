@@ -100,6 +100,16 @@ run `bash install_pi.sh` once, then start the game from the desktop icon. A Pi e
 copy of the game can join net games with PC players (`tools/crossplay_test.py` checks this: a PC host and a
 Pi-edition guest in one game).
 
+## Updating
+
+Choose **UPDATE** on the title menu. The game checks GitHub when it starts and shows **UPDATE AVAILABLE**
+when there's a newer version. It downloads only the files that changed, checks each one, and swaps them in
+only once all of them have arrived; then press **RESTART NOW**. Your save and settings aren't touched. It
+works the same on Windows, Mac, Linux and the Raspberry Pi edition (which shrinks new sprites as they
+arrive). A copy that's a git checkout doesn't show UPDATE: use `git pull` there. Copies downloaded before
+the UPDATE button existed need one last download by hand. In net play, everyone needs the same version, so
+have everyone press UPDATE first.
+
 ### Running it yourself (any OS)
 
 You need Python 3.10 or newer.
