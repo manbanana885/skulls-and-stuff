@@ -280,6 +280,35 @@ hpgap = max((abs(a.hp - b.hp) for a, b in pairs), default=99)
 check(len(pairs) >= 20 and worst < 0.5 and hpgap < 1e-6 and all(a.kind == b.kind for a, b in pairs),
       "the guest's copy of every nearby monster matches the host (%d monsters, worst %.2f tiles apart)" % (len(pairs), worst))
 
+print("== effects are made on the guest, not sent")
+hw = host.world
+hp1 = next(p for p in hw.players if p.idx == 1)
+captured = []
+_orig_collect = NP.HostSession.collect
+
+
+def _spy(self, g_):
+    captured.extend(e for e in (g_.world.net_events or ()))
+    return _orig_collect(self, g_)
+
+
+NP.HostSession.collect = _spy
+gw = guest.world
+g0, p0 = len(gw.gibs), len(gw.particles)
+victim = Enemy("zombie", hp1.x + 2, hp1.y, awake=True, depth=2)
+hw.enemies.append(victim)
+frames(2)
+victim.hit(hw, 999, 5, 0)                       # killed in view of the guest: blood, chunks, gibs
+hw.explode(hp1.x + 2.5, hp1.y + 1, 1.5, 0, hurt_player=False)
+frames(6)
+NP.HostSession.collect = _orig_collect
+fx = {e[1] for e in captured if e[0] == "fx"}
+check({"hit_fx", "gibs_from", "explode_fx"} <= fx, "the host sends short effect events (%s)" % sorted(fx))
+gw = guest.world
+check(len(gw.gibs) > g0 and any(q.kind == "fire" for q in gw.particles),
+      "and the guest makes the gibs and explosion fire itself (%d gibs, %d particles)" % (len(gw.gibs), len(gw.particles)))
+check(not hw._fx_skip, "the host forgets what it held back once the frame is sent")
+
 print("== breach seen by the guest")
 hp1 = next(p for p in host.world.players if p.idx == 1)
 L = host.world.level

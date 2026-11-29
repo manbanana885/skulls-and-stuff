@@ -66,6 +66,30 @@ MAX_PARTICLES = 1800
 _fx_rng = random.Random()      # cosmetic thinning draws its own numbers, so it never shifts the game's
 
 
+def fx_event(fn):
+    """A purely cosmetic World helper (blood spray, gibs, hit splashes, explosion fire). In a net game the host
+    sends guests one short ("fx", name, args) event instead of every particle / gib it makes, and each guest
+    runs the same helper itself, at its own demand mode. What the helper makes on the host is tagged so
+    netplay.collect leaves it out."""
+    name = fn.__name__
+
+    def wrap(self, *a, **k):
+        ev = self.net_events
+        if ev is not None and not self._fx_depth:
+            ev.append(("fx", name, a, k))
+        self._fx_depth += 1
+        try:
+            return fn(self, *a, **k)
+        finally:
+            self._fx_depth -= 1
+    wrap.__name__ = name
+    wrap.__doc__ = fn.__doc__
+    return wrap
+
+
+FX_EVENTS = ("spray", "gibs_from", "hit_fx", "explode_fx", "death_fx", "impact_fx", "weak_fx")    # the helpers a guest may be asked to run
+
+
 def resolve(level, x, y, r):
     """Push a circle out of solid tiles (smooth sliding along walls)."""
     for _ in range(2):
@@ -740,14 +764,12 @@ class Enemy:
         k = self.kind
         self.flash = max(0.0, self.flash - dt)
         self.slow = max(0.0, self.slow - dt)
+        w.enemy_fx(self, dt)
         if self.burn > 0:
             self.burn -= dt
             self.hp -= self.burn_dps * dt
             if w.show_numbers:
                 w.damage_number(self, self.burn_dps * dt, "fire", True)
-            if rnd.random() < dt * 25:
-                w.add(Particle("fire", self.x + rnd.uniform(-0.2, 0.2), self.y + rnd.uniform(-0.2, 0.2),
-                               self.st["hz"] * rnd.uniform(0.4, 1.1), 0, 0, rnd.uniform(1, 2), 0.4, (255, 120, 30), rnd.uniform(6, 12)))
             if self.hp <= 0 and self.alive:
                 self.alive = False
                 w.kill_enemy(self)
@@ -756,21 +778,12 @@ class Enemy:
             self.chill = max(0.0, self.chill - dt * 0.2)        # slowly warms back up
         if self.frozen > 0:
             self.frozen -= dt
-            if rnd.random() < dt * 6:
-                w.add(Particle("glow", self.x + rnd.uniform(-0.3, 0.3), self.y + rnd.uniform(-0.3, 0.3), self.st["hz"] * rnd.random(),
-                               0, 0, 0.4, 0.6, (200, 235, 255), 2))
             if self.frozen <= 0:      # thawed out
                 for _ in range(10):
                     a = rnd.random() * math.tau
                     w.add(Particle("chunk", self.x, self.y, self.st["hz"] * 0.6, math.cos(a) * 2, math.sin(a) * 2, 2, 0.8, (190, 225, 255), 3))
                 w.snd("tink", self.x, self.y, 0.8)
             return
-        if self.slow > 0 and rnd.random() < dt * 10:
-            w.add(Particle("glow", self.x, self.y, self.st["hz"], rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1, 0.5,
-                           (150, 210, 255), 2))
-        if k == "skull" and rnd.random() < dt * 30:
-            w.add(Particle("fire", self.x - self.vx * 0.05, self.y - self.vy * 0.05, 1.1 + rnd.uniform(0, 0.2),
-                           -self.vx * 0.3, -self.vy * 0.3, rnd.uniform(0.5, 1.5), 0.35, (255, 110, 20), rnd.uniform(6, 11)))
         self.los_t -= dt
         if self.los_t <= 0:
             self.los_t = 0.3
@@ -1468,20 +1481,7 @@ class Enemy:
             self.vy += vy * 0.08
         self.awake = True
         sp = math.hypot(vx, vy) or 1
-        ux, uy = vx / sp, vy / sp
-        hz = self.st["hz"]
-        if self.blood in (OIL, ASH):
-            for _ in range(6):
-                a = rnd.uniform(-1.2, 1.2)
-                v = rnd.uniform(3, 7)
-                ex, ey = rot(ux, uy, a)
-                w.add(Particle("spark", self.x, self.y, hz, ex * v, ey * v, rnd.uniform(1, 4), 0.3, (255, 220, 120), 2))
-        for _ in range(7):
-            a = rnd.uniform(-0.6, 0.6)
-            v = rnd.uniform(1.5, 4.5)
-            ex, ey = rot(ux, uy, a)
-            w.add(Particle("blood", self.x + ux * 0.2, self.y + uy * 0.2, hz, ex * v, ey * v, rnd.uniform(0.5, 3), 1.5,
-                           self.blood, rnd.uniform(2.5, 5)))
+        w.hit_fx(self.x, self.y, self.st["hz"], vx / sp, vy / sp, self.blood)
         if self.hp <= 0 and self.alive:
             self.alive = False
             w.kill_enemy(self)
@@ -1557,6 +1557,7 @@ class Spawner:
 
 # ---------------------------------------------------------------- world
 class World:
+    _fx_depth = 0                 # > 0 while a cosmetic helper runs (see fx_event)
     def __init__(self, depth=1, players=None, score=0, seed=None, biome="facility"):
         self.depth = depth
         self.biome = biome
@@ -1667,6 +1668,7 @@ class World:
         self.static = 0.0
         self.static_kick = 0.0
         self.warnings = []    # mortar target circles [x, y, r, life, max, colour]
+        self._fx_skip = set()  # net host: ids of particles / gibs / decals guests make themselves (see fx_event)
         self.voids = []       # Void-tier black holes: dict(x, y, R, t, grow, collapse, b, seed)
         self.smites = []      # smiting strikes for the renderer: [x, y, kind, life, max, seed]
         self.smite_cd = 0.0
@@ -1794,6 +1796,8 @@ class World:
             return
         if len(self.particles) < MAX_PARTICLES * perf.FX():      # this machine's cosmetic budget
             self.particles.append(p)
+            if self._fx_depth and self.net_events is not None:   # guests make this one themselves
+                self._fx_skip.add(id(p))
 
     def enemy_shoot(self, e, sh, a):
         k = sh["kind"]
@@ -1896,11 +1900,7 @@ class World:
             hz = (getattr(e, "st", None) or {}).get("hz", 0.8)
             col = DM.COLOR.get(dtype, (255, 255, 255)) if weak else (140, 140, 150)
             self.popups.append([e.x, e.y, hz + 0.5, "WEAK" if weak else "RESIST", col, 0.8])
-            for _ in range(10 if weak else 5):
-                a = rnd.random() * math.tau
-                s_ = rnd.uniform(2, 6) if weak else rnd.uniform(1, 2.5)
-                self.add(Particle("spark", e.x, e.y, hz * 0.7, math.cos(a) * s_, math.sin(a) * s_, rnd.uniform(1, 3), 0.35,
-                                  col, 3 if weak else 2))
+            self.weak_fx(e.x, e.y, hz, col, weak)
         return dmg * m
 
     def damage_number(self, e, amount, dtype, tick):
@@ -1976,8 +1976,92 @@ class World:
 
     def splat(self, x, y, color, r):
         if color:
-            self.decals.append((x, y, color, r, rnd.randrange(12)))   # baked & cleared by the renderer
+            d = (x, y, color, r, rnd.randrange(12))
+            self.decals.append(d)                                     # baked & cleared by the renderer
+            if self._fx_depth and self.net_events is not None:       # made by a cosmetic helper: guests make their own
+                self._fx_skip.add(id(d))
 
+    @fx_event
+    def hit_fx(self, x, y, hz, ux, uy, blood):
+        """A monster takes a hit: sparks off metal / bone, a spurt of its blood out the far side."""
+        if blood in (OIL, ASH):
+            for _ in range(6):
+                a = rnd.uniform(-1.2, 1.2)
+                v = rnd.uniform(3, 7)
+                ex, ey = rot(ux, uy, a)
+                self.add(Particle("spark", x, y, hz, ex * v, ey * v, rnd.uniform(1, 4), 0.3, (255, 220, 120), 2))
+        if not blood:
+            return
+        for _ in range(7):
+            a = rnd.uniform(-0.6, 0.6)
+            v = rnd.uniform(1.5, 4.5)
+            ex, ey = rot(ux, uy, a)
+            self.add(Particle("blood", x + ux * 0.2, y + uy * 0.2, hz, ex * v, ey * v, rnd.uniform(0.5, 3), 1.5,
+                              blood, rnd.uniform(2.5, 5)))
+
+    @fx_event
+    def death_fx(self, x, y, hz, blood):
+        """Chunks thrown when a monster dies."""
+        col = tuple(min(255, int(c * 1.3) + 20) for c in blood)
+        for _ in range(8):
+            a = rnd.random() * math.tau
+            s = rnd.uniform(1, 4)
+            self.add(Particle("chunk", x, y, hz, math.cos(a) * s, math.sin(a) * s, rnd.uniform(2, 5), 3.0, col, rnd.uniform(3, 5)))
+
+    @fx_event
+    def impact_fx(self, x, y, z, vx, vy, color):
+        """A round hits a wall: sparks back the way it came and a chip of the wall."""
+        for _ in range(6):
+            a = rnd.random() * math.tau
+            s = rnd.uniform(2, 5)
+            self.add(Particle("spark", x, y, z, -vx * 0.15 + math.cos(a) * s, -vy * 0.15 + math.sin(a) * s,
+                              rnd.uniform(0, 3), 0.25, color, 2))
+        self.add(Particle("chunk", x, y, z, -vx * 0.1, -vy * 0.1, 2, 1.0, (70, 70, 80), 3))
+
+    @fx_event
+    def weak_fx(self, x, y, hz, col, weak):
+        """The burst of a WEAK / RESIST hit."""
+        for _ in range(10 if weak else 5):
+            a = rnd.random() * math.tau
+            s_ = rnd.uniform(2, 6) if weak else rnd.uniform(1, 2.5)
+            self.add(Particle("spark", x, y, hz * 0.7, math.cos(a) * s_, math.sin(a) * s_, rnd.uniform(1, 3), 0.35,
+                              col, 3 if weak else 2))
+
+    def trap_fx(self, t, dt):
+        """A trap's steady smoke / fire / sparks: made on every machine from the trap's own state, never sent."""
+        fn = getattr(t, "cosmetic", None)
+        if fn is None:
+            return
+        self._fx_depth += 1
+        try:
+            fn(self, dt)
+        finally:
+            self._fx_depth -= 1
+
+    def enemy_fx(self, e, dt):
+        """What a monster gives off by itself each frame: burning, frost, slowed, a flaming skull's trail.
+        Runs on the host (inside Enemy.update) and on every net guest for the monsters it can see, so none of it
+        has to cross the network."""
+        self._fx_depth += 1
+        try:
+            hz = e.st["hz"]
+            if e.burn > 0 and rnd.random() < dt * 25:
+                self.add(Particle("fire", e.x + rnd.uniform(-0.2, 0.2), e.y + rnd.uniform(-0.2, 0.2),
+                                  hz * rnd.uniform(0.4, 1.1), 0, 0, rnd.uniform(1, 2), 0.4, (255, 120, 30), rnd.uniform(6, 12)))
+            if e.frozen > 0:
+                if rnd.random() < dt * 6:
+                    self.add(Particle("glow", e.x + rnd.uniform(-0.3, 0.3), e.y + rnd.uniform(-0.3, 0.3), hz * rnd.random(),
+                                      0, 0, 0.4, 0.6, (200, 235, 255), 2))
+                return
+            if e.slow > 0 and rnd.random() < dt * 10:
+                self.add(Particle("glow", e.x, e.y, hz, rnd.uniform(-1, 1), rnd.uniform(-1, 1), 1, 0.5, (150, 210, 255), 2))
+            if e.kind == "skull" and rnd.random() < dt * 30:
+                self.add(Particle("fire", e.x - e.vx * 0.05, e.y - e.vy * 0.05, 1.1 + rnd.uniform(0, 0.2),
+                                  -e.vx * 0.3, -e.vy * 0.3, rnd.uniform(0.5, 1.5), 0.35, (255, 110, 20), rnd.uniform(6, 11)))
+        finally:
+            self._fx_depth -= 1
+
+    @fx_event
     def spray(self, x, y, z, color, n, speed=3.0, size=(2.5, 5.5)):
         if not color:
             return
@@ -1987,6 +2071,7 @@ class World:
             self.add(Particle("blood", x, y, z, math.cos(a) * s, math.sin(a) * s, rnd.uniform(1.5, 5), 2.0, color,
                               rnd.uniform(*size)))
 
+    @fx_event
     def gibs_from(self, what, x, y, z, ivx=0.0, ivy=0.0, count=None, force=1.0):
         names, blood = GIB_SETS[what]
         sp = math.hypot(ivx, ivy)
@@ -1998,9 +2083,12 @@ class World:
         for name in picks:
             a = rnd.random() * math.tau
             s = rnd.uniform(1.2, 4.0) * force
-            self.gibs.append(Gib(name, x + rnd.uniform(-0.15, 0.15), y + rnd.uniform(-0.15, 0.15), z * rnd.uniform(0.6, 1.1),
-                                 math.cos(a) * s + ux * 2.5 * force, math.sin(a) * s + uy * 2.5 * force,
-                                 rnd.uniform(3.5, 7.5) * (0.7 + 0.3 * force), blood, rnd.uniform(0.3, 0.9)))
+            gb = Gib(name, x + rnd.uniform(-0.15, 0.15), y + rnd.uniform(-0.15, 0.15), z * rnd.uniform(0.6, 1.1),
+                     math.cos(a) * s + ux * 2.5 * force, math.sin(a) * s + uy * 2.5 * force,
+                     rnd.uniform(3.5, 7.5) * (0.7 + 0.3 * force), blood, rnd.uniform(0.3, 0.9))
+            self.gibs.append(gb)
+            if self.net_events is not None:
+                self._fx_skip.add(id(gb))
         cap = int(MAX_GIBS * share)
         if len(self.gibs) > cap:
             extra = len(self.gibs) - cap
@@ -2011,6 +2099,27 @@ class World:
                     continue
                 keep.append(g)
             self.gibs = keep
+
+    @fx_event
+    def explode_fx(self, x, y, radius, color=(255, 170, 60), small=False):
+        """An explosion's look: shock ring, fireball, smoke, sparks, and the gibs lying around get thrown."""
+        self.add(Particle("ring", x, y, 0.05, radius * 3.2, 0, 0, 0.35, color, 0.1))
+        n = 8 if small else 26
+        for _ in range(n):
+            a = rnd.random() * math.tau
+            s = rnd.uniform(0.5, 1.0) * 3.5 * radius
+            self.add(Particle("fire", x, y, rnd.uniform(0.1, 0.6), math.cos(a) * s, math.sin(a) * s, rnd.uniform(0.5, 2.5),
+                              rnd.uniform(0.3, 0.7), color, rnd.uniform(10, 22)))
+        for _ in range(n // 2):
+            a = rnd.random() * math.tau
+            s = rnd.uniform(0.3, 1.0) * 1.6
+            self.add(Particle("smoke", x, y, rnd.uniform(0.2, 0.8), math.cos(a) * s, math.sin(a) * s, rnd.uniform(0.4, 1.2),
+                              rnd.uniform(1.0, 2.2), (60, 56, 52), rnd.uniform(0.2, 0.4)))
+        for _ in range(n):
+            a = rnd.random() * math.tau
+            s = rnd.uniform(4, 10)
+            self.add(Particle("spark", x, y, 0.5, math.cos(a) * s, math.sin(a) * s, rnd.uniform(2, 7), 0.5, (255, 230, 150), 2))
+        self.blast_kick(x, y, radius * 1.8, 7)
 
     def blast_kick(self, x, y, radius, power):
         for g in self.gibs:
@@ -2744,11 +2853,7 @@ class World:
         if e.blood not in (OIL, ASH):
             self.snd("splat", e.x, e.y)
             self.splat(e.x, e.y, e.blood, e.r * 0.9 + 0.15)
-        for _ in range(8):
-            a = rnd.random() * math.tau
-            s = rnd.uniform(1, 4)
-            col = tuple(min(255, int(c * 1.3) + 20) for c in (e.blood or ASH))
-            self.add(Particle("chunk", e.x, e.y, hz, math.cos(a) * s, math.sin(a) * s, rnd.uniform(2, 5), 3.0, col, rnd.uniform(3, 5)))
+        self.death_fx(e.x, e.y, hz, e.blood or ASH)
         big = k in ("spider", "brute", "walker")
         self.shake = max(self.shake, 9 if big else 4)
         self.hitstop = max(self.hitstop, 0.08 if big else 0.035)
@@ -2910,24 +3015,8 @@ class World:
 
     def explode(self, x, y, radius, dmg, color=(255, 170, 60), hurt_player=True, quiet=False, small=False, player_dmg=15,
                 breach=0.0, dtype="explosive"):
-        self.add(Particle("ring", x, y, 0.05, radius * 3.2, 0, 0, 0.35, color, 0.1))
-        n = 8 if small else 26
-        for _ in range(n):
-            a = rnd.random() * math.tau
-            s = rnd.uniform(0.5, 1.0) * 3.5 * radius
-            self.add(Particle("fire", x, y, rnd.uniform(0.1, 0.6), math.cos(a) * s, math.sin(a) * s, rnd.uniform(0.5, 2.5),
-                              rnd.uniform(0.3, 0.7), color, rnd.uniform(10, 22)))
-        for _ in range(n // 2):
-            a = rnd.random() * math.tau
-            s = rnd.uniform(0.3, 1.0) * 1.6
-            self.add(Particle("smoke", x, y, rnd.uniform(0.2, 0.8), math.cos(a) * s, math.sin(a) * s, rnd.uniform(0.4, 1.2),
-                              rnd.uniform(1.0, 2.2), (60, 56, 52), rnd.uniform(0.2, 0.4)))
-        for _ in range(n):
-            a = rnd.random() * math.tau
-            s = rnd.uniform(4, 10)
-            self.add(Particle("spark", x, y, 0.5, math.cos(a) * s, math.sin(a) * s, rnd.uniform(2, 7), 0.5, (255, 230, 150), 2))
+        self.explode_fx(x, y, radius, color, small)
         self.shake = max(self.shake, 4 if small else (11 if not quiet else 6))
-        self.blast_kick(x, y, radius * 1.8, 7)
         if not quiet:
             self.snd("explosion", x, y)
         elif small:
@@ -3156,8 +3245,12 @@ class World:
         self.projs = [b for b in self.projs if id(b) not in self.blocked and self.step_proj(b, dt)]
         self.enemies = [e for e in self.enemies if e.alive]
         self.spawners = [s for s in self.spawners if s.alive]
-        for g in self.gibs:
-            g.update(self, dt)
+        self._fx_depth += 1                   # gib blood trails and splats: every guest makes its own
+        try:
+            for g in self.gibs:
+                g.update(self, dt)
+        finally:
+            self._fx_depth -= 1
         if self.ejects:
             keep = []
             for ej in self.ejects:
@@ -3167,7 +3260,11 @@ class World:
                 else:
                     keep.append(ej)
             self.ejects = keep
-        self.particles = [q for q in self.particles if q.update(self, dt)]
+        self._fx_depth += 1                   # blood landing leaves stains: guests' own particles leave theirs
+        try:
+            self.particles = [q for q in self.particles if q.update(self, dt)]
+        finally:
+            self._fx_depth -= 1
         for bm in self.beams:
             bm[5] -= dt
         self.beams = [bm for bm in self.beams if bm[5] > 0]
@@ -3546,12 +3643,7 @@ class World:
         if b.kind == "chem":         # spray splashing on a wall still leaves gas
             self.add_gas(b.x, b.y, b.gas)
             return
-        for _ in range(6):
-            a = rnd.random() * math.tau
-            s = rnd.uniform(2, 5)
-            self.add(Particle("spark", x, y, b.z, -b.vx * 0.15 + math.cos(a) * s, -b.vy * 0.15 + math.sin(a) * s,
-                              rnd.uniform(0, 3), 0.25, b.color, 2))
-        self.add(Particle("chunk", x, y, b.z, -b.vx * 0.1, -b.vy * 0.1, 2, 1.0, (70, 70, 80), 3))
+        self.impact_fx(x, y, b.z, b.vx, b.vy, b.color)
         if not b.hostile:
             self.snd("ricochet", x, y)
 
