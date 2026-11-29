@@ -1566,14 +1566,11 @@ class Game:
                 aura = {WP.SACRED: (140, 140, 130), WP.ELDRITCH: (30, 120, 30), WP.DEMONIC: (140, 28, 14)}.get(rar_)
                 if rar_ == WP.CHAOS:
                     aura = tuple(c_ // 2 for c_ in pl.weapon.color)
-                if rar_ == WP.VOID:
-                    pk_ = 0.85 + 0.15 * math.sin(self.time * 3)
-                    n += 1
-                    items.append((plkey - 0.05, n, None, lambda x_=plx, y_=ply, k=pk_: self.draw_void_aura(x_, y_ - sc(40), int(sc(40) * k)), 0))
-                    if rnd.random() < 0.45:       # light falling into it
-                        a_ = rnd.random() * math.tau
-                        w.add(Particle("glow", pl.x + math.cos(a_) * 0.6, pl.y + math.sin(a_) * 0.6, rnd.uniform(0.4, 1.4),
-                                       -math.cos(a_) * 1.2, -math.sin(a_) * 1.2, 0, 0.45, (240, 240, 255), 2))
+                if rar_ == WP.VOID:               # dark sparkles twinkling about you, half behind, half in front
+                    for front in (0, 1):
+                        n += 1
+                        items.append((plkey + (0.03 if front else -0.05), n, None,
+                                      lambda x_=plx, y_=ply, f=front, sd=pl.idx: self.draw_void_sparkles(x_, y_ - sc(40), f, sd), 0))
                 elif aura:
                     pk_ = 0.75 + 0.25 * math.sin(self.time * 3)
                     n += 1
@@ -1682,6 +1679,44 @@ class Game:
             pygame.draw.circle(hole, (0, 0, 0, 70 + k * 45), (r + 3, r + 3), int(r * (1 - k * 0.18)))
         pygame.draw.circle(hole, (255, 255, 255, 230), (r + 3, r + 3), r, max(1, sc(2)))
         self.screen.blit(hole, (x - r - 3, y - r - 3))
+
+    VOID_SPARKS = 10            # dark sparkles around a player holding a Void gun
+
+    def void_spark(self, size, alpha):
+        """A four-pointed dark star with a faint grey outline (cached by size and alpha step)."""
+        key = ("vspark", size, alpha)
+        img = self._tint.get(key)
+        if img is None:
+            d = size * 2 + 4
+            img = pygame.Surface((d, d), pygame.SRCALPHA)
+            c = d / 2
+            w_ = max(1.0, size * 0.28)
+            pts = [(c, c - size), (c + w_, c - w_), (c + size, c), (c + w_, c + w_),
+                   (c, c + size), (c - w_, c + w_), (c - size, c), (c - w_, c - w_)]
+            pygame.draw.polygon(img, (8, 8, 12, int(235 * alpha / 4)), pts)
+            pygame.draw.polygon(img, (150, 150, 160, int(150 * alpha / 4)), pts, 1)
+            self._tint[key] = img
+        return img
+
+    def draw_void_sparkles(self, x, y, front, seed=0):
+        """Void tier, worn: dark sparkles that wink in and out around the body (no particles, so free on the net)."""
+        t = self.time
+        rx, ry = sc(30), sc(42)
+        for i in range(front, self.VOID_SPARKS, 2):
+            h = ((i * 2654435761 + seed * 40503) % 1000) / 1000.0
+            period = 0.9 + 0.6 * h
+            u = t / period + h
+            cyc, k = int(u), u - int(u)
+            r_ = random.Random(i * 7919 + cyc * 104729 + seed)
+            a = r_.random() * math.tau
+            d = 0.35 + 0.65 * math.sqrt(r_.random())
+            px = x + math.cos(a) * rx * d
+            py = y + math.sin(a) * ry * d - k * sc(10)          # drifts up a little while it shines
+            life = math.sin(math.pi * k)
+            size = max(2, int(round(sc(3) + sc(4) * life * (0.6 + 0.4 * r_.random()))))
+            alpha = max(1, int(round(life * 4)))
+            img = self.void_spark(size, alpha)
+            self.screen.blit(img, (px - img.get_width() / 2, py - img.get_height() / 2))
 
     def draw_smite(self, sm, gx, gy):
         """Smiting: a column of light or hellfire dropping onto the target, or a forked bolt out of the sky."""
