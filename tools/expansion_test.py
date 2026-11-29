@@ -125,3 +125,4 @@ for biome in BIOMES:
         print("BIOME ERROR", biome)
         traceback.print_exc()
 print("ERRORS", errors)
+sys.exit(1 if errors else 0)  # a failure fails the run (exit code), not just the printout

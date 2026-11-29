@@ -439,3 +439,4 @@ bot.fire = False
 check(errs == 0, "soak with each body and turrets runs without errors")
 print()
 print("FAILED:", fails if fails else "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout

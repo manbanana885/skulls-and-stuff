@@ -147,3 +147,4 @@ for p in w.players:
 g.update(1 / 60)
 check(g.state == "dead", "game over when all players down")
 print("OK" if ok else "FAILURES")
+sys.exit(0 if ok else 1)  # a failure fails the run (exit code), not just the printout
