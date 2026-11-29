@@ -348,3 +348,4 @@ except Exception:
     fails.append("crash")
 print()
 print("FAILED:", fails if fails else "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout

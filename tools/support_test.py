@@ -454,3 +454,4 @@ for trial in range(16):
 check(stuck == 0, "with an autoloader the gun always comes back from a reload loaded (%d of 16 runs stuck)" % stuck)
 print()
 print("FAILED:", fails if fails else "none")
+sys.exit(1 if fails else 0)  # a failure fails the run (exit code), not just the printout
