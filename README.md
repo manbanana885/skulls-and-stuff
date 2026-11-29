@@ -85,7 +85,8 @@ Every sprite is pre-rendered from procedural Blender models and every sound is s
      right-click it, choose **Open**, then **Open** again.
    - **Linux:** in a terminal in the game folder, run `bash install.sh`.
 
-   It needs Python 3.10 or newer. If you don't have it, the setup tells you where to get it. On a Mac,
+   It needs Python 3.10 or newer (tested on 3.13 and 3.15; on Windows the setup installs Python 3.15 for you if
+   you have none). If you don't have it, the setup tells you where to get it. On a Mac,
    use the installer from [python.org/downloads](https://www.python.org/downloads/). The setup keeps the
    game's libraries in a `.venv` folder inside the game folder, so nothing else on your computer changes.
 3. **Play.** Double-click **`run_game.command`** (Mac), or run `bash run_game.sh` (Linux).

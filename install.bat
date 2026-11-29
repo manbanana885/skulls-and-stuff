@@ -16,7 +16,7 @@ if not defined PY (
     echo  Python is not installed. Installing it now with winget...
     echo  ^(Windows may ask for permission - click Yes.^)
     echo.
-    winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+    winget install -e --id Python.Python.3.15 --accept-package-agreements --accept-source-agreements
     if errorlevel 1 (
         echo.
         echo  Automatic install did not work. Opening the Python download page...
