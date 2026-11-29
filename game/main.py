@@ -3289,7 +3289,7 @@ class Game:
             items[-1] = ("quit_title", "LEAVE NET GAME")
         elif page == "main":
             st = self.updater.status
-            if st == "off":                              # a git checkout (git pull updates it) or offline
+            if st == "off" and not self.updater.git:     # offline (a development copy shows why it won't update)
                 items = [it for it in items if it[0] != "update"]
             elif st in ("available", "done"):
                 items = [("update", "UPDATE AVAILABLE") if it[0] == "update" else it for it in items]
@@ -3797,11 +3797,21 @@ class Game:
         if self.best:
             info.append("Best %d" % self.best)
         info.append("Demand: %s%s" % (perf.MODES[perf.local]["label"], "  (restart to apply sprite size)" if perf.needs_restart() else ""))
+        info.insert(0, "Version %s%s" % (self.version_code(), {"available": "  - UPDATE AVAILABLE", "current": "  (newest)"}.get(
+            self.updater.status, "")))
         dev = self.input.device_name
         info.append(("Controller: %s" % dev) if dev else "No controller (plug one in any time)")
         for i, ln in enumerate(info):
             img = self.small.render(ln, True, (150, 160, 180))
             s.blit(img, (W - img.get_width() - sc(16), sc(14) + i * sc(17)))
+
+    def version_code(self):
+        """The game version as net play sees it (a hash of the code): equal codes can play together."""
+        v = getattr(self, "_version_code", None)
+        if v is None:
+            import net
+            v = self._version_code = net.game_version()
+        return v
 
     def draw_title_update(self, s):
         """What the updater knows: the newest version on GitHub, what an update downloads, progress."""
@@ -3838,6 +3848,9 @@ class Game:
                 y += sc(30)
             elif st == "done":
                 line("Updated! Restart to play the new version.", (120, 230, 140))
+        y = max(y, sc(290))
+        line("This copy is version %s - everyone in a net game needs the same one." % self.version_code(),
+             (150, 160, 180), self.small)
 
     def draw_title_local(self, s):
         lines = [

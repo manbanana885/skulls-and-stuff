@@ -175,7 +175,11 @@ shutil.rmtree(d)
 # ---- a git checkout leaves it to git
 d = install_dir({"game/main.py": b"x\n"})
 os.makedirs(os.path.join(d, ".git"))
-check(UPD.Updater(d, fetch=hub).status == "off", "a git checkout never self-updates (git pull does it)")
+n_hits = len(hub.raw_hits)
+u = UPD.Updater(d, fetch=hub)
+u.check(wait=True)
+check(u.git and len(hub.raw_hits) == n_hits and u.status in ("error", "off") and read(d, "game/main.py") == b"x\n",
+      "a git checkout never downloads files itself; a broken one is left alone (%s)" % u.error)
 shutil.rmtree(d)
 
 # ---- the title menu
@@ -201,7 +205,7 @@ check([k for k, _ in g.page_items("update")] == ["recheck", "back"], "after an e
 g.updater.status = "done"
 check([k for k, _ in g.page_items("update")] == ["restart"], "when done: RESTART NOW")
 real = main.Game.__new__(main.Game)
-check(UPD.Updater(ROOT).status == "off", "this development copy (a git checkout) hides UPDATE")
+check(UPD.Updater(ROOT).git, "this development copy updates through git")
 
 print()
 print("ALL PASSED" if not fails else "%d FAILED" % len(fails))

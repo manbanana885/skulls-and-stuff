@@ -10,6 +10,8 @@ update then:
      id, and stages them in .update_tmp/ - nothing is touched until every file has arrived intact,
   4. moves them into place, removes files the update deleted, records what's installed in
      .update_state.json, and the game restarts on the new version.
+A git checkout (the development copy) updates with git instead: if it's on main with nothing uncommitted and
+main on GitHub is ahead, UPDATE runs "git pull --ff-only"; otherwise it says why it won't.
 Only game/, assets/ and the start / install scripts are updated: never save.json, settings, .venv or anything
 else. The Raspberry Pi edition (half-size sprites) shrinks new sprites as they arrive and takes its scripts
 from pi/."""
@@ -19,6 +21,7 @@ import json
 import shutil
 import hashlib
 import threading
+import subprocess
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -70,9 +73,8 @@ class Updater:
         self.done_bytes = self.total_bytes = 0
         self.done_files = 0
         self._thread = None
-        if os.path.isdir(os.path.join(root, ".git")) and not os.environ.get("SKULLS_UPDATE_IN_GIT"):
-            self.status, self.error = "off", "This copy is a git checkout: update it with git pull."
-        elif os.environ.get("SKULLS_OFFLINE"):
+        self.git = os.path.isdir(os.path.join(root, ".git"))      # the development copy: updated with git
+        if os.environ.get("SKULLS_OFFLINE"):
             self.status, self.error = "off", "Updates are off (SKULLS_OFFLINE)."
 
     # ---- what kind of install this is
@@ -122,7 +124,52 @@ class Updater:
         if wait:
             self._thread.join()
 
+    def _git(self, *args, timeout=60):
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)       # no console window flashing up on Windows
+        r = subprocess.run(["git", "-C", self.root] + list(args), capture_output=True, text=True, timeout=timeout,
+                           creationflags=flags)
+        if r.returncode:
+            raise RuntimeError((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else "git failed")
+        return r.stdout.strip()
+
+    def _check_git(self):
+        """The development copy: compare with main on GitHub; only a clean main that's simply behind gets pulled."""
+        try:
+            self._git("fetch", "-q", "origin", BRANCH)
+            head = self._git("rev-parse", "HEAD")
+            remote = self._git("rev-parse", "origin/" + BRANCH)
+            msg = self._git("log", "-1", "--format=%s", remote)
+            self.latest = {"sha": remote, "message": msg, "date": self._git("log", "-1", "--format=%cs", remote)}
+            behind = int(self._git("rev-list", "--count", "HEAD..origin/" + BRANCH))
+            branch = self._git("rev-parse", "--abbrev-ref", "HEAD")
+            dirty = bool(self._git("status", "--porcelain", "--untracked-files=no"))
+            self.plan = {"get": [], "drop": [], "sha": remote, "half": False, "git": True, "behind": behind}
+            if head == remote or behind == 0:
+                self.status = "current" if branch == BRANCH else "off"
+                if branch != BRANCH:
+                    self.error = "This development copy is on branch \"%s\": switch to main with git to update." % branch
+            elif branch != BRANCH:
+                self.status, self.error = "off", "This development copy is on branch \"%s\": switch to main with git to update." % branch
+            elif dirty:
+                self.status, self.error = "off", "This development copy has uncommitted changes: update it with git."
+            elif int(self._git("rev-list", "--count", "origin/%s..HEAD" % BRANCH)):
+                self.status, self.error = "off", "This development copy has commits GitHub doesn't: update it with git."
+            else:
+                self.status = "available"                     # simply behind: a fast-forward pull
+        except Exception as ex:
+            self.status, self.error = "error", "Couldn't check with git (%s)." % ex
+
+    def _install_git(self):
+        try:
+            self._git("pull", "-q", "--ff-only", "origin", BRANCH, timeout=600)
+            self.done_files = self.done_bytes = self.total_bytes = 1
+            self.status = "done"
+        except Exception as ex:
+            self.status, self.error = "error", "git pull didn't work, nothing was changed (%s)." % ex
+
     def _check(self):
+        if self.git:
+            return self._check_git()
         try:
             c = json.loads(self.fetch("%s/commits/%s" % (API, BRANCH), "application/vnd.github+json"))
             msg = (c.get("commit", {}).get("message") or "").strip().splitlines()
@@ -169,7 +216,7 @@ class Updater:
         self.status = "downloading"
         self.total_bytes = sum(max(1, s) for _, _, _, s in self.plan["get"])
         self.done_bytes = self.done_files = 0
-        self._run(self._install)
+        self._run(self._install_git if self.plan.get("git") else self._install)
         if wait:
             self._thread.join()
 
@@ -232,6 +279,9 @@ class Updater:
         """One line about what the update brings."""
         if not self.plan:
             return ""
+        if self.plan.get("git"):
+            b = self.plan.get("behind", 0)
+            return "%d new commit%s on main: UPDATE runs git pull" % (b, "" if b == 1 else "s")
         n, d = len(self.plan["get"]), len(self.plan["drop"])
         b = sum(s for _, _, _, s in self.plan["get"])
         size = "%.1f MB" % (b / 2 ** 20) if b >= 2 ** 20 else "%d KB" % max(1, round(b / 1024))
