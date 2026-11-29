@@ -319,6 +319,29 @@ check(guest.world.level.solid[L.i(wx, wy)] == 1, "a new wall shows up for the gu
 host.world.breach(wx + 0.5, wy + 0.5, 2.0)
 frames(4)
 check(guest.world.level.solid[L.i(wx, wy)] == host.world.level.solid[L.i(wx, wy)] != 1, "and its breach too")
+# a real breach in the level's walls: the guest must draw exactly the walls the host draws
+GL = guest.world.level
+walls = [(x, y) for y in range(2, L.H - 2) for x in range(2, L.W - 2) if L.solid[L.i(x, y)] == 1 and L.edge[L.i(x, y)]
+         and abs(x - hp1.x) + abs(y - hp1.y) < 14]
+bx, by = walls[0]
+host.world.breach(bx + 0.5, by + 0.5, 2.5)
+frames(6)
+def drawn_walls(lv):
+    """Wall cells that border open space - what the renderer draws - worked out afresh from the map."""
+    out = set()
+    for y_ in range(lv.H):
+        for x_ in range(lv.W):
+            if lv.solid[lv.i(x_, y_)] == 1 and any(0 <= x_ + a < lv.W and 0 <= y_ + b < lv.H and lv.solid[lv.i(x_ + a, y_ + b)] != 1
+                                                   for a in (-1, 0, 1) for b in (-1, 0, 1)):
+                out.add((x_, y_))
+    return out
+
+
+near_b = {(x_, y_) for x_ in range(bx - 5, bx + 6) for y_ in range(by - 5, by + 6)}
+want = drawn_walls(GL)
+have = {(x_, y_) for y_ in range(GL.H) for x_ in range(GL.W) if GL.solid[GL.i(x_, y_)] == 1 and GL.edge[GL.i(x_, y_)]}
+check(bytes(GL.solid) == bytes(L.solid) and (want & near_b) == (have & near_b) and {c for c in want if c in near_b},
+      "after a breach the guest draws exactly the walls the host does (exposed walls appear, gone ones vanish)")
 
 print("== more guests drop in mid-game; a fifth is turned away")
 extra = []

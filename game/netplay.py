@@ -854,9 +854,17 @@ class GuestSession:
                 sfx.music(e[1], e[2])
             elif k == "lv":
                 d = e[1]
+                edges = set()
                 for i, so, fl, wk in d.get("cells", ()):
                     L.solid[i], L.floor[i], L.wallkind[i] = so, fl, wk
-                    L.changed.append((i % L.W, i // L.W))
+                    cx, cy = i % L.W, i // L.W
+                    L.changed.append((cx, cy))
+                    edges.update((cx + dx, cy + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+                for cx, cy in edges:             # which walls are drawn: a breach exposes the ones behind it
+                    if 0 <= cx < L.W and 0 <= cy < L.H:
+                        L.refresh_edge(cx, cy)
+                if edges:
+                    w.flow_tile = None           # monsters path through the new hole
                 for pos, name in d.get("props", {}).items():
                     if name is None:
                         L.props.pop(pos, None)
