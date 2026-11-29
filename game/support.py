@@ -1148,6 +1148,7 @@ class Support:
             if self.stow_t >= off.st["reload"] * self.p["stow"]:
                 self.stow_t = 0.0
                 off.ammo = off.st["mag"]
+                off.void_armed = True            # a stowed reload is a reload (Void revolver re-arms)
                 self.flash = 0.15
         else:
             self.stow_t = 0.0

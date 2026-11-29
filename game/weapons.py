@@ -569,6 +569,8 @@ class Weapon:
         self.ammo = st["mag"]
         self.reload_t = 0.0
         self.cd = 0.0
+        self.void_armed = True               # Void revolver: its next round opens a black hole (see World.fire_weapon)
+        self.inf_shots = 0
 
     # ---- derived info
     @property
@@ -660,6 +662,7 @@ class Weapon:
             self.reload_t -= dt
             if self.reload_t <= 0:
                 self.ammo = self.st["mag"]
+                self.void_armed = True            # Void revolver: the first round after a reload opens a black hole
                 return "reloaded"
         return None
 

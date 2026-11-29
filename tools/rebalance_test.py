@@ -238,27 +238,73 @@ if ok:
     tr.hp = tr.max_hp * 0.5
     run(w, 2.0)
 check(ok and tr.hp > tr.max_hp * 0.54, "Self-Repair turret mends itself (%.0f%% after 2 s from 50%%)" % (100 * tr.hp / tr.max_hp if ok else 0))
-# Void revolver: one black hole at a time (other Void guns aren't limited)
-for arch in ("revolver", "grenade"):
+# Void revolver: only the first round after each reload opens a black hole (other Void guns: every hit)
+def void_range(arch, autoloader=False, infinite=False, secs=6.0, swap_at=None):
+    """Hold the trigger on a line of monsters; count black holes opened, reloads finished."""
     w, p = fresh()
     wp = WP.Weapon(arch, WP.VOID, 1, 3)
+    p.weapons = [wp, WP.starting("pistol")]
+    p.cur = 0
+    if autoloader:
+        p.give(SU.Support("autoloader", 0, 1, 2))
+    if infinite:
+        p.buffs["infinite"] = [1.0, 999.0]
     pin = []
     for k in range(5):
         e = Enemy("zombie", p.x + 2.5 + k * 1.2, p.y, awake=True, depth=1)
-        e.hp = 1e6
+        e.hp = 1e9
         w.enemies.append(e)
         pin.append((e, (e.x, e.y)))
+    opened, reloads = 0, 0
+    holes = []
+    real_open = WD.World.open_void
+    WD.World.open_void = lambda self_, b_, x_, y_: (holes.append((b_.kind, round(b_.void, 2), round(b_.dmg, 1))), real_open(self_, b_, x_, y_))
+    inp = main.Input(False)
+    inp.fire = True
+    inp.aim = None
     p.aim = (1.0, 0.0)
-    most = 0
-    for f in range(150):
-        if f % 8 == 0:
-            w._fire_weapon(p, wp)
-        run(w, 1 / 60, pin)
-        most = max(most, len(w.voids))
-    if arch == "revolver":
-        check(most == 1, "a Void revolver never has more than one black hole open (most at once: %d)" % most)
-    else:
-        check(most > 1, "...but a Void grenade launcher still can (%d at once)" % most)
+    for f in range(int(secs * 60)):
+        if swap_at and f in swap_at:
+            p.cur = 1 - p.cur
+        r0 = wp.reload_t
+        for e, (x, y) in pin:
+            e.x, e.y, e.vx, e.vy = x, y, 0, 0
+        w.update(1 / 60, [inp])
+        p.aim = (1.0, 0.0)
+        if r0 > 0 and wp.reload_t <= 0:
+            reloads += 1
+    WD.World.open_void = real_open
+    if os.environ.get("VOID_DEBUG"):
+        print("    holes:", holes[:10])
+    return len(holes), reloads, wp, p, w
+
+
+o, r, wp, p, w = void_range("revolver", secs=10.0)
+check(r >= 2 and o == r + 1, "Void revolver: one black hole per cylinder - %d holes over %d reloads (the first + one per reload)" % (o, r))
+o2, r2, _, _, _ = void_range("revolver", autoloader=True, secs=10.0)
+check(r2 > r and o2 == r2 + 1, "...with an Autoloader: faster reloads, still exactly one per reload (%d holes, %d reloads)" % (o2, r2))
+o3, r3, wp3, p3, _ = void_range("revolver", infinite=True)
+check(r3 == 0 and o3 == 1 + int(6.0 * wp3.st["rate"] * 0.98) // wp3.st["mag"] or abs(o3 - (1 + 6.0 * wp3.st["rate"] / wp3.st["mag"])) <= 1.5,
+      "...on infinite ammo: one per magazine's worth of shots (%d holes, %.0f shots/s, mag %d)" % (o3, wp3.st["rate"], wp3.st["mag"]))
+# stowed with the Autoloader: the stowed reload re-arms it, and only once
+w, p = fresh()
+wp = WP.Weapon("revolver", WP.VOID, 1, 3)
+p.weapons = [wp, WP.starting("pistol")]
+al = SU.Support("autoloader", 0, 1, 2)
+p.give(al)
+wp.ammo, wp.void_armed = 2, False
+p.cur = 1
+for _ in range(int(wp.st["reload"] * al.p["stow"] * 60) + 30):
+    w.update(1 / 60, [main.Input(False)])
+check(wp.ammo == wp.st["mag"] and wp.void_armed, "a stowed Void revolver topped up by the Autoloader is re-armed")
+wp.void_armed = False
+for _ in range(120):
+    w.update(1 / 60, [main.Input(False)])
+check(not wp.void_armed, "...and a full stowed gun doesn't keep re-arming")
+og, rg, _, _, _ = void_range("grenade", secs=3.0)
+check(og > rg + 2, "a Void grenade launcher still opens one on every hit (%d holes, %d reloads)" % (og, rg))
+s_ = WP.Weapon("revolver", WP.VOID, 1, 3)
+check(all("reload" not in t.lower() for t in [m["desc"] for m in s_.mods]), "nothing about it on the card")
 
 card = SU.Support("sawbot", 3, 3, 21)
 g.state = "play"
