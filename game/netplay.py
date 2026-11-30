@@ -658,10 +658,12 @@ class HostSession:
             nonlocal y
             lab = g.font.render(label, True, (150, 160, 180))
             s.blit(lab, (x, y))
-            t = g.font.render(text, True, col)
+            room = g.sc(700) - g.sc(150)                         # the panel, less the label column
+            t = g.render_fit(g.font, text, col, room)
             s.blit(t, (x + g.sc(150), y))
-            if hint:
-                h = g.small.render(hint, True, (175, 185, 200))
+            left = room - t.get_width() - g.sc(10)
+            if hint and left > g.sc(60):                         # the hint only where there's room for it
+                h = g.render_fit(g.small, hint, (175, 185, 200), left)
                 s.blit(h, (x + g.sc(160) + t.get_width(), y + g.sc(3)))
             y += g.sc(20)
         line("SAME WI-FI:", "   ".join(a + port for a in self.addresses[:2]), (170, 230, 255), "(they'll also see it listed)")
@@ -702,7 +704,7 @@ def draw_lobby_players(g, s, info, me):
         g.panel(s, r, 170)
         col = g.PLAYER_COLORS[i]
         if p is None:
-            t = g.font.render("P%d  open" % (i + 1), True, (90, 95, 110))
+            t = g.render_fit(g.font, "P%d  open" % (i + 1), (90, 95, 110), r.w - g.sc(12))
             s.blit(t, t.get_rect(center=r.center))
             continue
         pygame.draw.rect(s, col, r, max(1, g.sc(2)))
@@ -710,15 +712,17 @@ def draw_lobby_players(g, s, info, me):
         if i == me and getattr(g.net, "editing_me", False):
             nm = (g.player_name or "") + ("_" if int(g.time * 2) % 2 == 0 else " ")
         who = "%s%s%s" % (nm, "  HOST" if p["host"] else "", "  (YOU)" if i == me else "")
-        t = g.font.render(who, True, col)
+        t = g.render_fit(g.font, who, col, r.w - g.sc(14))             # long names shrink to the card
         s.blit(t, (r.x + g.sc(8), r.y + g.sc(6)))
-        st = CH.CHARS[p["char"]]["name"] + ("" if p["ready"] else "  -  picking")
-        t2 = g.small.render(st, True, (220, 225, 235) if p["ready"] else (150, 155, 170))
-        s.blit(t2, (r.x + g.sc(8), r.y + g.sc(26)))
         dm = p.get("dm")
+        w3 = 0
         if dm in perf.MODES:
             t3 = g.small.render(perf.MODES[dm]["label"], True, (120, 230, 255) if dm != "high" else (130, 135, 150))
+            w3 = t3.get_width() + g.sc(8)
             s.blit(t3, (r.right - t3.get_width() - g.sc(6), r.y + g.sc(26)))
+        st = CH.CHARS[p["char"]]["name"] + ("" if p["ready"] else "  -  picking")
+        t2 = g.render_fit(g.small, st, (220, 225, 235) if p["ready"] else (150, 155, 170), r.w - g.sc(14) - w3)
+        s.blit(t2, (r.x + g.sc(8), r.y + g.sc(26)))
     g.center_text(s, g.small, "Demand modes only change each player's own graphics - everyone plays the same game.",
                   g.sc(294), (150, 160, 180))
 
@@ -1177,10 +1181,10 @@ class JoinScreen:
         g.panel(s, r, 220)
         pygame.draw.rect(s, (255, 230, 120) if on else (90, 95, 110), r, max(2, g.sc(3)))
         caret = "_" if on and int(g.time * 2) % 2 == 0 else " "
-        t = g.mid.render((text or "") + caret, True, (255, 255, 255))
+        t = g.render_fit(g.mid, (text or "") + caret, (255, 255, 255), r.w - g.sc(16))
         s.blit(t, t.get_rect(center=r.center))
         if secret_hint and not text:
-            h = g.small.render(secret_hint, True, (110, 115, 130))
+            h = g.render_fit(g.small, secret_hint, (110, 115, 130), r.w - g.sc(16))
             s.blit(h, h.get_rect(center=r.center))
 
     def draw(self, g, s):
@@ -1201,7 +1205,7 @@ class JoinScreen:
             g.panel(s, r, 200 if on else 120)
             if on:
                 pygame.draw.rect(s, (255, 230, 120), r, max(2, g.sc(3)))
-            t = g.font.render(txt, True, (255, 255, 255) if on else (170, 175, 190))
+            t = g.render_fit(g.font, txt, (255, 255, 255) if on else (170, 175, 190), r.w - g.sc(16))
             s.blit(t, t.get_rect(center=r.center))
             y += g.sc(38)
         y += g.sc(20)
