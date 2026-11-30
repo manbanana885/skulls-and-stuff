@@ -349,10 +349,11 @@ class Player:
         self.muzzle_color = (180, 240, 255)
         self.kbx = self.kby = 0.0
         self.alive = True
+        kit = CH.STARTING.get(self.char, ("carbine", "pistol"))   # Skelebot: carbine, CanBot: chem sprayer, Mutant: double barrel
         if WP.RARE_ONLY:                              # loot-test mode: you start with top-tier guns too
-            self.weapons = [WP.generate(1, arch="carbine"), WP.generate(1, arch="pistol")]
+            self.weapons = [WP.generate(1, arch=kit[0]), WP.generate(1, arch=kit[1])]
         else:                                         # standard issue: plain, no brand effect, no mods
-            self.weapons = [WP.starting("carbine"), WP.starting("pistol")]
+            self.weapons = [WP.starting(kit[0]), WP.starting(kit[1])]
         self.cur = 0
         self.buffs = {}            # kind -> [magnitude, seconds left]
         self.status = {}           # chill / confuse -> seconds left
@@ -670,6 +671,11 @@ def weapon_to_shot(wp):
 
 
 ENEMY_HP = 1.2                # every ordinary monster's health multiplier (rebalance: 20% tougher from sector 1)
+ENEMY_HP_GROWTH = 0.27        # ... plus this much per sector (was 0.15: by sector 5 guns had far outgrown monsters)
+GUN_DROP_BASE = 0.025         # chance an ordinary monster drops a gun (WEAPON_DROP lists the generous ones)
+GUN_DROP_SCALE = 0.3          # every monster's gun-drop chance is multiplied by this (sectors hold many more monsters now)
+PARTY_HP_PER_PLAYER = 0.2     # monsters and bosses: +20% health for each player after the first
+_party_hp = 1.0               # the current world's party multiplier (World.set_party keeps it up to date)
 
 
 class Enemy:
@@ -690,7 +696,7 @@ class Enemy:
         self.cat = DM.category(kind)
         st = STATS[kind]
         self.st = st
-        self.hp = st["hp"] * ENEMY_HP * (1 + 0.15 * (depth - 1))
+        self.hp = st["hp"] * ENEMY_HP * (1 + ENEMY_HP_GROWTH * (depth - 1)) * _party_hp
         # deeper sectors breed meaner monsters: quicker attacks (cooldowns run faster), quicker feet, sharper senses
         self.aggro = min(1.65, 1 + 0.07 * (depth - 1))
         self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1))
@@ -1594,6 +1600,9 @@ class World:
         self.free_roam = False     # net play: everyone has their own screen, so no co-op leash
         self.score = score
         self.time = 0.0
+        global _party_hp
+        _party_hp = 1.0 + PARTY_HP_PER_PLAYER * (len(players) - 1)    # tougher monsters for a bigger party
+        self.party_hp = _party_hp
         self.enemies = [Enemy(k, x, y, depth=depth) for k, x, y in L.enemies]
         for e, ri in zip(self.enemies, L.enemy_rooms):
             e.room = ri
@@ -1680,6 +1689,9 @@ class World:
             from bosses import Boss
             brng = random.Random(L.seed ^ 0xB055)
             self.bosses.append(Boss(brng.choice(BIOMES[biome]["bosses"]), L.boss_spot[0], L.boss_spot[1], depth))
+            for b_ in self.bosses:
+                b_.hp *= _party_hp
+                b_.maxhp *= _party_hp
         # environmental traps (2-3 kinds per biome)
         import traps as TR
         self.traps = TR.place(L, biome, depth, random.Random(L.seed ^ 0x7A95))
@@ -1727,6 +1739,18 @@ class World:
                 return t
         return p
 
+    def set_party(self):
+        """Someone joined or left mid-sector: every monster and boss gets (or loses) its 20% per extra player."""
+        global _party_hp
+        new = 1.0 + PARTY_HP_PER_PLAYER * (len(self.players) - 1)
+        k = new / (getattr(self, "party_hp", 1.0) or 1.0)
+        if abs(k - 1.0) > 1e-9:
+            for e in list(self.enemies) + self.bosses:
+                e.hp *= k
+                if hasattr(e, "maxhp"):
+                    e.maxhp *= k
+        self.party_hp = _party_hp = new
+
     def add_player(self, char=None, idx=None, limit=2, name=""):
         """Drop-in co-op: a new player appears next to the first living one."""
         if len(self.players) >= limit:
@@ -1741,6 +1765,7 @@ class World:
         pl.max_hp = int(round(pl.max_hp * host.max_hp / (100 * CH.CHARS[host.char]["hp"])))   # match grafts so far
         pl.hp = pl.max_hp
         self.players.append(pl)
+        self.set_party()
         self.players.sort(key=lambda p_: p_.idx)
         self.message("%s JOINED" % (name or "PLAYER %d" % (idx + 1)), (90, 230, 230))
         sfx.play("weapon_pickup")
@@ -1752,6 +1777,7 @@ class World:
         if not gone or len(self.players) <= 1:
             return
         self.players = [p for p in self.players if p.idx != idx]
+        self.set_party()
         for t in self.turrets:
             if getattr(t, "owner", None) is gone[0]:
                 t.owner = self.player
@@ -2177,7 +2203,8 @@ class World:
                 p.buffs[b.kind] = [max(b.mag, cur[0]) if cur else b.mag, max(b.dur, cur[1] if cur else 0)]
         dur = "" if b.permanent else "  (%.0fs)" % b.dur
         self.message("%s  -  %s%s" % (b.title, b.desc, dur), b.color)
-        sfx.play("power")
+        sfx.play("power", 0.6)                # the chime steps back for the announcer
+        sfx.play("voice_" + b.kind, 2.0)     # the robot announcer says what you picked up (tools/make_voice.py), full volume
 
     def take_weapon(self, lt, p=None):
         p = p or self.player
@@ -2864,7 +2891,7 @@ class World:
         if heal and p.alive:
             p.hp = min(p.max_hp, p.hp + heal)
         # loot
-        if rnd.random() < WEAPON_DROP.get(k, 0.025):
+        if rnd.random() < WEAPON_DROP.get(k, GUN_DROP_BASE) * GUN_DROP_SCALE:
             self.drop_weapon(e.x, e.y, 0.6 if big else 0.0)
         elif rnd.random() < (0.2 if big else 0.045):
             self.drop_buff(e.x, e.y)

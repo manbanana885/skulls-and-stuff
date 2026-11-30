@@ -38,7 +38,8 @@ for lv in (1, 5, 9):
     c = sum(1 for _ in range(n) if WP.roll_rarity(rr, lv) >= WP.DEMONIC)
     odds[lv] = n / max(1, c)
 print("demonic / eldritch / sacred: 1 in %.0f (depth 1), 1 in %.0f (depth 5), 1 in %.0f (depth 9)" % (odds[1], odds[5], odds[9]))
-check(300 < odds[1] < 900 and 40 < odds[5] < 120, "top tiers are rare but findable")
+check(300 < odds[1] < 1200 and 150 < odds[5] < 450 and odds[9] < odds[5] < odds[1],
+      "top tiers are rare but findable, and only slowly commoner deeper in (pacing)")
 rr = random.Random(3)
 tiers = [WP.roll_rarity(rr, 5) for _ in range(200000)]
 check(tiers.count(WP.MYTHICAL) > tiers.count(WP.DEMONIC) > tiers.count(WP.ELDRITCH) > tiers.count(WP.SACRED) > 0,

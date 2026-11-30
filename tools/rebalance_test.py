@@ -39,6 +39,10 @@ start = WD.Player(0, 0, 0, "skelebot").weapons
 check(all(g.brand == "Facility Issue" and not g.mods and g.ammo_type is None and g.shell is None for g in start)
       and all(abs(g.st["dmg"] - WP.ARCH[g.arch]["dmg"]) < 1e-9 for g in start),
       "starting guns are plain: %s" % ", ".join("%s (%s)" % (g.name, WP.brand_summary(g.brand)) for g in start))
+kits = {c: [g.arch for g in WD.Player(0, 0, 0, c).weapons] for c in ("skelebot", "canbot", "mutant")}
+check(kits == {"skelebot": ["carbine", "pistol"], "canbot": ["chem", "pistol"], "mutant": ["shotgun_2", "pistol"]}
+      and all(g.rarity == 0 and not g.mods for c in kits for g in WD.Player(0, 0, 0, c).weapons),
+      "each body starts with its own plain Common kit: %s" % kits)
 commons = [WP.generate(1, rng, rarity=0) for _ in range(1500)]
 check(not any(g.mods or g.ammo_type or g.shell for g in commons), "Commons roll no mods, no special ammo, no slug shells")
 check("Facility Issue" not in {g.brand for g in commons}, "Facility Issue never drops as loot")
