@@ -87,7 +87,8 @@ print("== enemies")
 z = Enemy("zombie", 0, 0, depth=1)
 check(abs(z.hp - WD.STATS["zombie"]["hp"] * 1.2) < 1e-6, "monsters start with 20%% more health (zombie %.1f)" % z.hp)
 b = BO.Boss(next(iter(BO.BE.BOSSES)), 0, 0, 3)
-check(abs(b.maxhp - (450 + 170 * 3) * 0.8) < 1e-6, "bosses have 20%% less (%d at sector 3)" % b.maxhp)
+check(abs(b.maxhp - BO.BOSS_HP_START * BO.BOSS_HP_GROWTH ** 2 * 0.8) < 1e-6,
+      "bosses: 20%% less to start, then x%.2f a sector (%d at sector 3)" % (BO.BOSS_HP_GROWTH, b.maxhp))
 
 # ---- module scaling and traits
 print("== modules")
@@ -100,7 +101,7 @@ for k, f in F.items():
           "%s scales like the guns: Rare x%.1f, Legendary x%.1f, Sacred x%.1f (guns ~1.4 / 3.2 / 13.5)" % (k, rel[2], rel[4], rel[8]))
 lo = SU.Support("sawbot", 0, 1, 5).p["dmg"]
 hi = SU.Support("sawbot", 0, 6, 5).p["dmg"]
-check(abs(hi / lo - 2.0) < 1e-6, "module level: +20%% a sector, like a gun (sector 6 x%.2f)" % (hi / lo))
+check(abs(hi / lo - 1.5) < 1e-6, "module level: +10%% a sector on damage, like a gun (sector 6 x%.2f)" % (hi / lo))
 slots = {r: {len(SU.Support(k, r, 1, rng.randrange(1 << 30)).traits) for k in ("sawbot", "mgturret", "shield")} for r in range(9)}
 check(slots[0] == {0} and slots[1] == {1} and slots[2] == {2} and slots[3] == {3} and slots[4] == {3} and slots[5] == {4},
       "trait slots by tier: %s" % {names[r][:4]: sorted(v) for r, v in slots.items()})
@@ -286,7 +287,8 @@ def void_range(arch, autoloader=False, infinite=False, secs=6.0, swap_at=None):
 o, r, wp, p, w = void_range("revolver", secs=10.0)
 check(r >= 2 and o == r + 1, "Void revolver: one black hole per cylinder - %d holes over %d reloads (the first + one per reload)" % (o, r))
 o2, r2, _, _, _ = void_range("revolver", autoloader=True, secs=10.0)
-check(r2 > r and o2 == r2 + 1, "...with an Autoloader: faster reloads, still exactly one per reload (%d holes, %d reloads)" % (o2, r2))
+check(r2 > r and r2 <= o2 <= r2 + 1,          # (a reload can finish just as the window ends, before its shot)
+      "...with an Autoloader: faster reloads, still exactly one per reload (%d holes, %d reloads)" % (o2, r2))
 o3, r3, wp3, p3, _ = void_range("revolver", infinite=True)
 check(r3 == 0 and o3 == 1 + int(6.0 * wp3.st["rate"] * 0.98) // wp3.st["mag"] or abs(o3 - (1 + 6.0 * wp3.st["rate"] / wp3.st["mag"])) <= 1.5,
       "...on infinite ammo: one per magazine's worth of shots (%d holes, %.0f shots/s, mag %d)" % (o3, wp3.st["rate"], wp3.st["mag"]))

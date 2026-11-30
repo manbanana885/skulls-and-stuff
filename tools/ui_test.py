@@ -75,6 +75,56 @@ inp.poll((0, 0))
 pad.buttons.clear()
 check(inp.last == "pad", "a pad button press counts as the pad")
 
+# ---- one pad, held SELECT: no bouncing between P1 and a P2
+def frame(n=1):
+    for _ in range(n):
+        for i, in_ in enumerate(g.inputs):
+            in_.poll((0, 0))
+        for in_ in g.spare.values():
+            in_.poll((0, 0))
+        g.try_join()
+        g.update(1 / 60)
+
+
+main.biome_for = lambda d, s: "facility"
+g.new_world(2)
+g.state = "play"
+g.devices = [("pad", pad)]
+g.inputs[0].set_device(("pad", pad))
+g.refresh_spares()
+g.inputs[0].last = "pad"                       # P1 is playing on this pad
+pad.buttons.add(pygame.CONTROLLER_BUTTON_BACK)
+counts = []
+for f in range(30):                            # SELECT held for half a second
+    frame()
+    counts.append(len(g.inputs))
+pad.buttons.clear()
+frame(2)
+check(max(counts) == 1 and g.inputs[0].dev is not None,
+      "P1 on the pad: SELECT stays P1's - no second player, the pad never leaves P1")
+g.state = "play"
+g.inputs[0].last = "keys"                      # P1 on keyboard + mouse, the pad lying spare
+pad.buttons.add(pygame.CONTROLLER_BUTTON_BACK)
+counts = []
+for f in range(30):
+    frame()
+    counts.append(len(g.inputs))
+check(counts[0] == 2 and min(counts) == 2 and g.state == "join",
+      "P1 on the keyboard: SELECT on the pad brings in P2 - and holding it doesn't bounce back (%s...)" % counts[:6])
+pad.buttons.clear()
+frame(2)
+pad.buttons.add(pygame.CONTROLLER_BUTTON_B)    # P2 backs out ...
+frame(1)
+backed = len(g.inputs) == 1 and g.inputs[0].dev is not None
+counts = []
+for f in range(30):                            # ... and keeps holding B
+    frame()
+    counts.append(len(g.inputs))
+pad.buttons.clear()
+check(backed and max(counts) == 1, "P2 backing out hands the pad back once, without re-joining while B is held")
+g.inputs[1:] = []
+g.state = "play"
+
 # ---- prompts per player
 main.biome_for = lambda d, s: "facility"
 g.new_world(4)

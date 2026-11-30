@@ -57,7 +57,7 @@ KINDS = {
         "size":     (0.85, 1.2, "RADIUS", "x%.2f"),
     }),
     "medbot": dict(label="Medbot", color=(120, 255, 150), weight=8, params={
-        "heal":   (0.35, 1.1, "HEAL", "%.2f/s"),
+        "heal":   (0.175, 0.55, "HEAL", "%.2f/s"),          # halved (playtest: medbots kept players topped up)
         "reach":  (1.6, 3.0, "RANGE", "%.1f m"),
         "speed":  (2.4, 5.5, "SPEED", "%.1f"),
         "size":   (0.8, 1.3, "SIZE", "x%.2f"),
@@ -78,10 +78,9 @@ KINDS = {
     }),
     "leech": dict(label="Bile Leech", color=(180, 230, 60), weight=8, params={
         "drain":   (1.5, 4.0, "DRAIN", "%.1f/s"),
-        "heal":    (0.3, 0.8, "HEALS", "%.0f%%"),
+        "heal":    (0.15, 0.4, "HEALS", "%.0f%%"),         # share of the drain that heals you: halved
         "range":   (2.5, 4.5, "RANGE", "%.1f m"),
-        "latches": (1, 3.49, "TONGUES", "%d"),
-    }),
+    }),                                   # one tongue, one monster at a time
     "core": dict(label="Retaliation Core", color=(255, 150, 80), weight=8, params={
         "dmg":      (8, 20, "DMG", "%.0f"),
         "radius":   (2.5, 4.5, "RADIUS", "%.1f m"),
@@ -187,7 +186,7 @@ ADJ = {
     "medbot": {"heal": "Surgical", "reach": "Long-Range", "speed": "Nimble", "size": "Field"},
     "gunbot": {"dmg": "Heavy", "rate": "Rapid", "range": "Long-Range", "speed": "Agile", "spread": "Precise", "size": "Armored"},
     "gunarm": {"rate": "Rapid", "track": "Hunting", "range": "Long-Range", "size": "Extended"},
-    "leech": {"drain": "Ravenous", "heal": "Bloated", "range": "Long-Tongued", "latches": "Hydra"},
+    "leech": {"drain": "Ravenous", "heal": "Bloated", "range": "Long-Tongued"},
     "core": {"dmg": "Volatile", "radius": "Wide", "cooldown": "Hair-Trigger"},
     "skull": {"dmg": "Wrathful", "radius": "Bursting", "cooldown": "Restless", "speed": "Screaming", "range": "Hunting"},
     "decoy": {"duration": "Lingering", "cooldown": "Quick", "trigger": "Paranoid"},
@@ -283,7 +282,9 @@ MAKERS = {
 ARC_MAX = 2.8                          # no shield wraps more than ~160 degrees
 
 # ---------------------------------------------------------------- scaling (matches the guns)
-LEVEL_STEP = 0.2                       # +20% per sector on damage / healing / blocks / armour, like a gun's level
+LEVEL_STEP = 0.1                       # damage per sector (+10%, like a gun's level; was +20% on everything)
+LEVEL_STEP_SOFT = 0.05                 # healing / blocks / armour per sector: +5%, the pace monster damage grows,
+                                       # so a sector-10 medbot or shield isn't 3x a match for monsters that hit no harder
 POWER_STATS = {"dmg", "dps", "drain", "burn"}       # take the guns' full tier multiplier
 SOFT_STATS = {"heal", "capacity", "hp"}             # take its square root (blocks and armour would run away otherwise)
 
@@ -406,7 +407,10 @@ class Support:
             rolls[name] = u
             v = lo + (hi - lo) * u
             if name in SCALED and (kind, name) not in NOT_SCALED:
-                v *= lv * (tm if name in POWER_STATS else (tm ** 0.5 if name in SOFT_STATS else 1.0))
+                if name in SOFT_STATS:
+                    v *= (1 + LEVEL_STEP_SOFT * (level - 1)) * tm ** 0.5
+                else:
+                    v *= lv * (tm if name in POWER_STATS else 1.0)
             if name in INT:
                 v = int(round(v)) if name != "trigger" else int(v)
             self.p[name] = v
@@ -921,7 +925,9 @@ class Support:
             if e.alive and math.hypot(e.x - pl.x, e.y - pl.y) < rng + 1.0:
                 keep.append([e, min(1.0, grow + dt / 0.35)])
         self.latched = keep
-        if len(self.latched) < self.p["latches"]:
+        if len(self.latched) > 1:                  # (older saves may hold more: keep the first)
+            self.latched = self.latched[:1]
+        if not self.latched:                         # the Bile Leech latches onto one monster at a time
             have = {id(e) for e, _ in self.latched}
             for e in targets(w, pl.x, pl.y, rng):
                 if id(e) not in have and los(w.level, pl.x, pl.y, e.x, e.y):

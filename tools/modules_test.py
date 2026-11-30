@@ -145,8 +145,8 @@ try:
     ms = pinned(w, [(p.x + 2, p.y), (p.x - 1.5, p.y + 1), (p.x, p.y - 2.2)])
     p.hp = 40
     run(3, ms, "mod_leech")
-    print("  leech: %d tongues, monsters took %s, player hp 40 -> %.1f" % (lc.p["latches"], dealt(ms), p.hp))
-    check(sum(1 for d in dealt(ms) if d > 0) == min(3, lc.p["latches"]) and p.hp > 40, "leech latches, drains and heals")
+    print("  leech: monsters took %s, player hp 40 -> %.1f" % (dealt(ms), p.hp))
+    check(sum(1 for d in dealt(ms) if d > 0) == 1 and p.hp > 40, "leech latches onto one monster at a time, drains and heals")
 
     # ---- retaliation core, each element
     for elem in ("blast", "magnet", "storm"):

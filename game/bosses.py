@@ -288,6 +288,9 @@ ATTACKS = {"aimed": a_aimed, "fan": a_fan, "ring": a_ring, "spiral": a_spiral, "
 
 # ---------------------------------------------------------------- boss
 BOSS_HP = 0.8                 # boss health multiplier (rebalance: bosses 20% softer)
+BOSS_HP_START = 862           # sector 1 boss health before BOSS_HP (690 after) ...
+BOSS_HP_GROWTH = 1.18         # ... x1.18 a sector: a boss lasts about half a minute against the gear a run usually has
+                              #     (was 450 + 170 a sector: by sector 10 a good player cleared a boss in seconds)
 
 
 class Boss:
@@ -305,7 +308,7 @@ class Boss:
         self.kind, self.sp, self.title = kind, sp, sp["title"]
         import damage as DM
         self.cat = DM.BOSS_CATEGORY.get(kind, "demon")
-        self.maxhp = self.hp = (450 + 170 * depth) * BOSS_HP
+        self.maxhp = self.hp = BOSS_HP_START * BOSS_HP_GROWTH ** (depth - 1) * BOSS_HP
         self.x, self.y = x, y
         self.r = sp["r"]
         self.speed = sp["speed"]

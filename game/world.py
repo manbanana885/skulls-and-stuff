@@ -53,6 +53,10 @@ GIB_SETS = {
     "barrel": (["gib_barrel", "gib_barrel", "gib_metal", "gib_barrel", "gib_metal"], ICHOR),
     "crate": (["gib_plank", "gib_plank", "gib_plank", "gib_plank", "gib_metal"], None),
     "rubble": (["gib_rubble", "gib_rubble", "gib_rubble", "gib_metal"], None),
+    # props smashed by explosions, bosses and railgun slugs (see World.smash_prop)
+    "prop_metal": (["gib_metal", "gib_gear", "gib_wire", "gib_metal", "gib_chrome", "gib_metal"], None),
+    "prop_flesh": (["gib_meat", "gib_gut", "gib_bone", "gib_rib", "gib_meat", "gib_skull"], RED),
+    "prop_bones": (["gib_bone", "gib_skull", "gib_rib", "gib_jaw", "gib_bone", "gib_skull"], None),
     "hellspawn": (["gib_meat", "gib_bone", "gib_rib", "gib_skull", "gib_jaw", "gib_meat", "gib_gut", "gib_eye"], (90, 12, 5)),
     "wretch": (["gib_bone", "gib_gut", "gib_meat", "gib_jaw", "gib_rib", "gib_meat", "gib_gut"], RED),
     "stalker": (["gib_meat", "gib_meat", "gib_gut", "gib_bone", "gib_eye", "gib_rib", "gib_meat", "gib_gut"], RED),
@@ -88,6 +92,20 @@ def fx_event(fn):
 
 
 FX_EVENTS = ("spray", "gibs_from", "hit_fx", "explode_fx", "death_fx", "impact_fx", "weak_fx")    # the helpers a guest may be asked to run
+
+
+PROP_STUFF = {"crate": ("chest", "feast", "lustbed", "deadtree", "rosebush", "trashpile", "coffin", "bed", "table"),
+              "rubble": ("sarcophagus", "column", "tomb", "ashpile", "rock", "statue"),
+              "prop_flesh": ("bodybag", "corpse", "gorepile", "feast", "swampcorpse", "thingcorpse", "bloodpool"),
+              "prop_bones": ("skullpile", "bones")}
+
+
+def prop_material(name):
+    """Which debris a smashed prop throws: its name says what it's made of (metal unless it says otherwise)."""
+    for kind in ("prop_flesh", "prop_bones", "crate", "rubble"):
+        if any(w in name for w in PROP_STUFF[kind]):
+            return kind
+    return "prop_metal"
 
 
 def resolve(level, x, y, r):
@@ -675,6 +693,7 @@ ENEMY_HP_GROWTH = 0.27        # ... plus this much per sector (was 0.15: by sect
 GUN_DROP_BASE = 0.025         # chance an ordinary monster drops a gun (WEAPON_DROP lists the generous ones)
 GUN_DROP_SCALE = 0.3          # every monster's gun-drop chance is multiplied by this (sectors hold many more monsters now)
 PARTY_HP_PER_PLAYER = 0.2     # monsters and bosses: +20% health for each player after the first
+ENEMY_DMG_GROWTH = 0.05       # monsters hit +5% harder per sector (claws, bites and their shots)
 _party_hp = 1.0               # the current world's party multiplier (World.set_party keeps it up to date)
 
 
@@ -697,6 +716,9 @@ class Enemy:
         st = STATS[kind]
         self.st = st
         self.hp = st["hp"] * ENEMY_HP * (1 + ENEMY_HP_GROWTH * (depth - 1)) * _party_hp
+        self.dmg_mult = 1 + ENEMY_DMG_GROWTH * (depth - 1)
+        if self.dmg_mult != 1:                  # its own copy of the stats, with the sector's harder hits
+            self.st = st = dict(st, dmg=st["dmg"] * self.dmg_mult)
         # deeper sectors breed meaner monsters: quicker attacks (cooldowns run faster), quicker feet, sharper senses
         self.aggro = min(1.65, 1 + 0.07 * (depth - 1))
         self.speed = st["speed"] * rnd.uniform(0.9, 1.15) * min(1.25, 1 + 0.025 * (depth - 1))
@@ -1833,12 +1855,12 @@ class World:
             d = min(sh["rng"], max(1.0, math.hypot(tg.x - e.x, tg.y - e.y))) * rnd.uniform(0.8, 1.1)
             T = max(0.4, min(1.2, d / 7))
             g = 14.0
-            self.projs.append(Proj("acid", e.x, e.y, 1.0, c * d / T, s_ * d / T, sh["dmg"], hostile=True, life=3, color=sh["color"],
+            self.projs.append(Proj("acid", e.x, e.y, 1.0, c * d / T, s_ * d / T, sh["dmg"] * getattr(e, "dmg_mult", 1.0), hostile=True, life=3, color=sh["color"],
                                    r=sh["r"], vz=(0.5 * g * T * T - 1.0) / T, grav=g))
             self.snd("acid_spit", e.x, e.y, 0.7)
             return
         pk = {"coin": "orb", "spore": "orb", "bile": "orb", "orb": "orb"}.get(k, k)
-        pr = Proj(pk, e.x + c * 0.4, e.y + s_ * 0.4, e.hz, c * sh["speed"], s_ * sh["speed"], sh["dmg"], hostile=True,
+        pr = Proj(pk, e.x + c * 0.4, e.y + s_ * 0.4, e.hz, c * sh["speed"], s_ * sh["speed"], sh["dmg"] * getattr(e, "dmg_mult", 1.0), hostile=True,
                   life=3.0 if pk not in ("chem",) else 0.6, color=sh["color"], r=sh["r"], blast=sh["blast"], homing=sh["homing"],
                   maxspeed=sh["speed"], gas=sh.get("gas", 0.0))
         pr.effect = sh.get("effect")
@@ -3035,10 +3057,34 @@ class World:
                             if 0 <= nx < L.W and 0 <= ny < L.H:
                                 self.explored[L.i(nx, ny)] = 1
                                 self.explore_dirty.append((nx, ny))
+        # furniture goes the same way: chests, tables, body bags, tanks... (barrels and crates have their own rules)
+        L_props = L.props
+        for (px_, py_), name in list(L_props.items()):
+            if math.hypot(px_ + 0.5 - x, py_ + 0.5 - y) < radius and self.smash_prop(px_, py_, name, x, y):
+                broke += 1
         if broke:
             self.flow_tile = None
             self.snd("crumble", x, y)
         return broke
+
+    def smash_prop(self, px_, py_, name, x, y):
+        """A prop caught in a breach: gone, in pieces of whatever it was made of. Net guests get the removal
+        through the level diff (props + cells) and the debris as an fx event."""
+        L = self.level
+        cell = (px_, py_)
+        if cell in self.barrels or cell in self.crates:
+            return False
+        if any(int(s.x) == px_ and int(s.y) == py_ for s in self.spawners):
+            return False
+        if any(getattr(t, "solid", False) and t.alive and int(t.x) == px_ and int(t.y) == py_ for t in self.traps):
+            return False
+        L.props.pop(cell, None)
+        if L.solid[L.i(px_, py_)] == 2:
+            L.solid[L.i(px_, py_)] = 0
+        L.changed.append(cell)
+        kind = prop_material(name)
+        self.gibs_from(kind, px_ + 0.5, py_ + 0.5, 0.5, px_ + 0.5 - x, py_ + 0.5 - y, count=4, force=1.1)
+        return True
 
     def explode(self, x, y, radius, dmg, color=(255, 170, 60), hurt_player=True, quiet=False, small=False, player_dmg=15,
                 breach=0.0, dtype="explosive"):
