@@ -80,8 +80,7 @@ KINDS = {
         "drain":   (1.5, 4.0, "DRAIN", "%.1f/s"),
         "heal":    (0.3, 0.8, "HEALS", "%.0f%%"),
         "range":   (2.5, 4.5, "RANGE", "%.1f m"),
-        "latches": (1, 3.49, "TONGUES", "%d"),
-    }),
+    }),                                   # one tongue, one monster at a time
     "core": dict(label="Retaliation Core", color=(255, 150, 80), weight=8, params={
         "dmg":      (8, 20, "DMG", "%.0f"),
         "radius":   (2.5, 4.5, "RADIUS", "%.1f m"),
@@ -187,7 +186,7 @@ ADJ = {
     "medbot": {"heal": "Surgical", "reach": "Long-Range", "speed": "Nimble", "size": "Field"},
     "gunbot": {"dmg": "Heavy", "rate": "Rapid", "range": "Long-Range", "speed": "Agile", "spread": "Precise", "size": "Armored"},
     "gunarm": {"rate": "Rapid", "track": "Hunting", "range": "Long-Range", "size": "Extended"},
-    "leech": {"drain": "Ravenous", "heal": "Bloated", "range": "Long-Tongued", "latches": "Hydra"},
+    "leech": {"drain": "Ravenous", "heal": "Bloated", "range": "Long-Tongued"},
     "core": {"dmg": "Volatile", "radius": "Wide", "cooldown": "Hair-Trigger"},
     "skull": {"dmg": "Wrathful", "radius": "Bursting", "cooldown": "Restless", "speed": "Screaming", "range": "Hunting"},
     "decoy": {"duration": "Lingering", "cooldown": "Quick", "trigger": "Paranoid"},
@@ -921,7 +920,9 @@ class Support:
             if e.alive and math.hypot(e.x - pl.x, e.y - pl.y) < rng + 1.0:
                 keep.append([e, min(1.0, grow + dt / 0.35)])
         self.latched = keep
-        if len(self.latched) < self.p["latches"]:
+        if len(self.latched) > 1:                  # (older saves may hold more: keep the first)
+            self.latched = self.latched[:1]
+        if not self.latched:                         # the Bile Leech latches onto one monster at a time
             have = {id(e) for e, _ in self.latched}
             for e in targets(w, pl.x, pl.y, rng):
                 if id(e) not in have and los(w.level, pl.x, pl.y, e.x, e.y):
