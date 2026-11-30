@@ -282,7 +282,9 @@ MAKERS = {
 ARC_MAX = 2.8                          # no shield wraps more than ~160 degrees
 
 # ---------------------------------------------------------------- scaling (matches the guns)
-LEVEL_STEP = 0.2                       # +20% per sector on damage / healing / blocks / armour, like a gun's level
+LEVEL_STEP = 0.1                       # damage per sector (+10%, like a gun's level; was +20% on everything)
+LEVEL_STEP_SOFT = 0.05                 # healing / blocks / armour per sector: +5%, the pace monster damage grows,
+                                       # so a sector-10 medbot or shield isn't 3x a match for monsters that hit no harder
 POWER_STATS = {"dmg", "dps", "drain", "burn"}       # take the guns' full tier multiplier
 SOFT_STATS = {"heal", "capacity", "hp"}             # take its square root (blocks and armour would run away otherwise)
 
@@ -405,7 +407,10 @@ class Support:
             rolls[name] = u
             v = lo + (hi - lo) * u
             if name in SCALED and (kind, name) not in NOT_SCALED:
-                v *= lv * (tm if name in POWER_STATS else (tm ** 0.5 if name in SOFT_STATS else 1.0))
+                if name in SOFT_STATS:
+                    v *= (1 + LEVEL_STEP_SOFT * (level - 1)) * tm ** 0.5
+                else:
+                    v *= lv * (tm if name in POWER_STATS else 1.0)
             if name in INT:
                 v = int(round(v)) if name != "trigger" else int(v)
             self.p[name] = v

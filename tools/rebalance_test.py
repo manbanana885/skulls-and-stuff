@@ -87,7 +87,8 @@ print("== enemies")
 z = Enemy("zombie", 0, 0, depth=1)
 check(abs(z.hp - WD.STATS["zombie"]["hp"] * 1.2) < 1e-6, "monsters start with 20%% more health (zombie %.1f)" % z.hp)
 b = BO.Boss(next(iter(BO.BE.BOSSES)), 0, 0, 3)
-check(abs(b.maxhp - (450 + 170 * 3) * 0.8) < 1e-6, "bosses have 20%% less (%d at sector 3)" % b.maxhp)
+check(abs(b.maxhp - BO.BOSS_HP_START * BO.BOSS_HP_GROWTH ** 2 * 0.8) < 1e-6,
+      "bosses: 20%% less to start, then x%.2f a sector (%d at sector 3)" % (BO.BOSS_HP_GROWTH, b.maxhp))
 
 # ---- module scaling and traits
 print("== modules")
@@ -100,7 +101,7 @@ for k, f in F.items():
           "%s scales like the guns: Rare x%.1f, Legendary x%.1f, Sacred x%.1f (guns ~1.4 / 3.2 / 13.5)" % (k, rel[2], rel[4], rel[8]))
 lo = SU.Support("sawbot", 0, 1, 5).p["dmg"]
 hi = SU.Support("sawbot", 0, 6, 5).p["dmg"]
-check(abs(hi / lo - 2.0) < 1e-6, "module level: +20%% a sector, like a gun (sector 6 x%.2f)" % (hi / lo))
+check(abs(hi / lo - 1.5) < 1e-6, "module level: +10%% a sector on damage, like a gun (sector 6 x%.2f)" % (hi / lo))
 slots = {r: {len(SU.Support(k, r, 1, rng.randrange(1 << 30)).traits) for k in ("sawbot", "mgturret", "shield")} for r in range(9)}
 check(slots[0] == {0} and slots[1] == {1} and slots[2] == {2} and slots[3] == {3} and slots[4] == {3} and slots[5] == {4},
       "trait slots by tier: %s" % {names[r][:4]: sorted(v) for r, v in slots.items()})

@@ -60,6 +60,28 @@ check(secs[7] > secs[1] * 0.4, "and by sector 7 guns haven't run far ahead (was 
 check(guns[5] <= 10, "a sector hands out a handful of guns, not a pile (sector 5: %d)" % guns[5])
 check(tier[3] <= WP.EPIC if hasattr(WP, "EPIC") else tier[3] <= 3, "the best gun found by sector 3 is usually Epic at most (%s)" % WP.RARITY[tier[3]][0])
 
+# ---- late game: monsters hit harder, protection doesn't run away, bosses keep up
+import support as SU  # noqa: E402
+import bosses as BS  # noqa: E402
+z1, z10 = W.Enemy("zombie", 1, 1, depth=1), W.Enemy("zombie", 1, 1, depth=10)
+check(abs(z10.st["dmg"] / z1.st["dmg"] - 1.45) < 1e-6 and W.STATS["zombie"]["dmg"] == z1.st["dmg"],
+      "monsters hit 45% harder by sector 10 (+5% a sector; the shared stats are untouched)")
+
+
+def heal_of(level):
+    return SU.Support("medbot", 3, level, 7).p["heal"]
+
+
+def dmg_of(level):
+    return SU.Support("gunbot", 3, level, 7).p["dmg"]
+
+
+check(abs(heal_of(10) / heal_of(1) - 1.45) < 0.01, "a medbot heals only ~1.45x as much by sector 10 (was 2.8x) - %.2fx" % (heal_of(10) / heal_of(1)))
+check(abs(dmg_of(10) / dmg_of(1) - 1.9) < 0.01, "combat modules hit ~1.9x by sector 10 like guns (was 2.8x) - %.2fx" % (dmg_of(10) / dmg_of(1)))
+b3, b10 = BS.Boss("necroking", 0, 0, 3), BS.Boss("necroking", 0, 0, 10)
+check(abs(b10.maxhp / b3.maxhp - 1.18 ** 7) < 1e-6 and b10.maxhp > 2800,
+      "bosses grow 18%% a sector (sector 10: %.0f health, was 1720)" % b10.maxhp)
+
 # ---- bigger parties, tougher monsters
 import main  # noqa: E402
 from world import World, Player  # noqa: E402
