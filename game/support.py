@@ -57,7 +57,7 @@ KINDS = {
         "size":     (0.85, 1.2, "RADIUS", "x%.2f"),
     }),
     "medbot": dict(label="Medbot", color=(120, 255, 150), weight=8, params={
-        "heal":   (0.35, 1.1, "HEAL", "%.2f/s"),
+        "heal":   (0.175, 0.55, "HEAL", "%.2f/s"),          # halved (playtest: medbots kept players topped up)
         "reach":  (1.6, 3.0, "RANGE", "%.1f m"),
         "speed":  (2.4, 5.5, "SPEED", "%.1f"),
         "size":   (0.8, 1.3, "SIZE", "x%.2f"),
@@ -78,7 +78,7 @@ KINDS = {
     }),
     "leech": dict(label="Bile Leech", color=(180, 230, 60), weight=8, params={
         "drain":   (1.5, 4.0, "DRAIN", "%.1f/s"),
-        "heal":    (0.3, 0.8, "HEALS", "%.0f%%"),
+        "heal":    (0.15, 0.4, "HEALS", "%.0f%%"),         # share of the drain that heals you: halved
         "range":   (2.5, 4.5, "RANGE", "%.1f m"),
     }),                                   # one tongue, one monster at a time
     "core": dict(label="Retaliation Core", color=(255, 150, 80), weight=8, params={
