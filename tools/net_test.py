@@ -343,6 +343,21 @@ have = {(x_, y_) for y_ in range(GL.H) for x_ in range(GL.W) if GL.solid[GL.i(x_
 check(bytes(GL.solid) == bytes(L.solid) and (want & near_b) == (have & near_b) and {c for c in want if c in near_b},
       "after a breach the guest draws exactly the walls the host does (exposed walls appear, gone ones vanish)")
 
+print("== smashed props vanish for the guest too")
+hw = host.world
+hp1 = next(p for p in hw.players if p.idx == 1)
+L = hw.level
+px_, py_ = int(hp1.x) + 3, int(hp1.y)
+L.props[(px_, py_)] = "chest"
+L.solid[L.i(px_, py_)] = 2
+frames(4)
+GL = guest.world.level
+seen = GL.props.get((px_, py_)) == "chest" and GL.solid[GL.i(px_, py_)] == 2
+hw.breach(px_ + 0.5, py_ + 0.5, 1.2)
+frames(6)
+check(seen and (px_, py_) not in GL.props and GL.solid[GL.i(px_, py_)] == 0 and bytes(GL.solid) == bytes(L.solid),
+      "a chest smashed on the host is gone (and walkable) on the guest's screen")
+
 print("== a boss fight reaches the guest")
 from bosses import Boss  # noqa: E402
 hw = host.world

@@ -2888,5 +2888,6 @@ exec(open(os.path.join(HERE, "powerups.py"), encoding="utf-8").read())
 exec(open(os.path.join(HERE, "characters.py"), encoding="utf-8").read())
 exec(open(os.path.join(HERE, "turrets.py"), encoding="utf-8").read())
 exec(open(os.path.join(HERE, "barrels.py"), encoding="utf-8").read())
+exec(open(os.path.join(HERE, "prop_scale.py"), encoding="utf-8").read())
 
 main()
