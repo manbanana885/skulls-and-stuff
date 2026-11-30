@@ -762,7 +762,7 @@ class Game:
         # P1's own pad only changes hands if P1 is playing on the keyboard and mouse: while P1 is using that pad,
         # it stays P1's (and SELECT does P1's things)
         p1 = self.inputs[0]
-        if dev is None and p1.dev is not None and "back" in p1.pressed and getattr(p1, "was", p1.last) == "keys":
+        if dev is None and p1.dev is not None and "back" in p1.pressed and getattr(p1, "was", getattr(p1, "last", "keys")) == "keys":
             dev, src = p1.dev, p1             # hand P1's only pad to P2
             p1.set_device(None)
             p1.mouse_mode = True
@@ -771,7 +771,7 @@ class Game:
         if dev is None:
             return
         new = Input(False, dev)
-        new._prev = dict(src._prev)          # buttons held as the pad changes hands are not new presses for P2
+        new._prev = dict(getattr(src, "_prev", {}))   # buttons held as the pad changes hands aren't new presses for P2
         self.inputs.append(new)
         self.refresh_spares()
         sfx.play("weapon_pickup")
@@ -784,12 +784,13 @@ class Game:
         if getattr(self, "join_from_p1", False) and self.inputs[0].dev is None:
             self.inputs[0].set_device(inp.dev)
             self.inputs[0].mouse_mode = False
-            self.inputs[0]._prev.update(inp._prev)   # the B / BACK still held isn't a fresh press for P1
+            if hasattr(self.inputs[0], "_prev"):
+                self.inputs[0]._prev.update(getattr(inp, "_prev", {}))   # the B / BACK still held isn't a fresh press for P1
         self.join_from_p1 = False
         self.refresh_spares()
         sp_ = self.spare.get(id(inp.dev[1])) if inp.dev else None
         if sp_ is not None:
-            sp_._prev = dict(inp._prev)            # nor, back on the shelf, a fresh "join" press
+            sp_._prev = dict(getattr(inp, "_prev", {}))   # nor, back on the shelf, a fresh "join" press
         self.state = "play"
         sfx.play("swap", 0.6)
 
