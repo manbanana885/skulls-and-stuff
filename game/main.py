@@ -496,13 +496,23 @@ _smoke_cache = {}
 
 
 def smoke_surf(r, alpha, color):
-    key = (r, alpha // 8, color)
+    """A smoke puff: soft and blended, a dithered pattern, or (OPAQUE) a small solid puff."""
+    mode = perf.transp
+    ph = perf.dither_phase()
+    key = (r, alpha // 8, color, mode, ph)
     s = _smoke_cache.get(key)
     if s is None:
         s = pygame.Surface((r * 2, r * 2), pygame.SRCALPHA)
-        for k in range(4):
-            rr = int(r * (1 - k * 0.2))
-            pygame.draw.circle(s, (*color, int(alpha * (0.35 + k * 0.2))), (r, r), rr)
+        if mode == "opaque":                       # no blending at all: a solid puff, darker as it thins
+            k_ = min(1.0, alpha / 150.0)
+            c_ = tuple(int(v * (0.55 + 0.45 * k_)) for v in color)
+            pygame.draw.circle(s, (*c_, 255), (r, r), max(1, int(r * (0.35 + 0.35 * k_))))
+        else:
+            for k in range(4):
+                rr = int(r * (1 - k * 0.2))
+                pygame.draw.circle(s, (*color, int(alpha * (0.35 + k * 0.2))), (r, r), rr)
+            if perf.dithering():
+                s = A.dithered(s, phase=ph)
         _smoke_cache[key] = s
     return s
 
@@ -632,6 +642,7 @@ class Game:
         self.update_caption()
         self.spr = load_all()
         self._fit_cache = {}                  # render_fit: lines shrunk to the space they're drawn in
+        self._light_cache = {}                # blit_light: dithered / solid versions of glows, flames, beams
         # SUPERLIGHT draws at 480 x 270: keep text big enough to read once it's stretched to the screen
         # (lines that then run long are shrunk to their boxes by render_fit)
         self.font = pygame.font.Font(None, max(sc(22), 13))
@@ -683,6 +694,8 @@ class Game:
                 self.player_name = str(data.get("player_name", ""))[:14]
                 if data.get("demand") in perf.MODES and not os.environ.get("SKULLS_DEMAND"):
                     perf.local = data["demand"]
+                    perf.apply_preset(perf.local)
+                perf.load_detail(data)                  # GRAPHICS: particles / weather / transparency, if saved
                 self.intro_on = bool(data.get("intro", True))
                 self.sound_vol = min(1.0, max(0.0, float(data.get("sound", 1.0))))
                 self.music_vol = min(1.0, max(0.0, float(data.get("music", 1.0))))
@@ -878,6 +891,7 @@ class Game:
                 json.dump({"best": self.best, "damage_numbers": self.damage_numbers, "chars": self.chars,
                            "last_host": self.last_host, "last_name": self.last_name,
                            "player_name": self.player_name, "demand": perf.local, "intro": self.intro_on,
+                           "particles": perf.particles, "weather": perf.weather, "transp": perf.transp,
                            "sound": round(self.sound_vol, 2), "music": round(self.music_vol, 2),
                            "perf_overlay": self.show_perf}, fh)
         except Exception:
@@ -1060,6 +1074,7 @@ class Game:
     # ------------------------------------------------------------ rendering
     def draw(self):
         s = self.screen
+        perf.phase ^= 1                       # HIGH-SPEED DITHER: the other checker pattern this frame
         if self.net is not None and self.net.draw(self, s):
             return
         if self.state == "intro":
@@ -1751,8 +1766,36 @@ class Game:
             self.overlay(surf, int(min(1.0, w.flash_white * 2) * 230), (235, 255, 210))
 
     def add_glow(self, x, y, r, col):
+        mode = perf.transp
+        if mode == "opaque":
+            return                                      # no see-through light at all on OPAQUE
+        if perf.dithering():                            # a few sizes and colours, so the patterns cache
+            r = max(2, int(r) // 2 * 2)
+            col = tuple(min(255, (c // 12) * 12) for c in col)
         g = glow(r, col)
-        self.screen.blit(g, (x - r, y - r), special_flags=pygame.BLEND_ADD)
+        self.blit_light(self.screen, g, (x - r, y - r), key=("g", r, col))
+
+    def blit_light(self, s, img, pos, key=None):
+        """Draw additive light (glows, beams, columns of light, flames) as GRAPHICS > TRANSPARENCY says:
+        blended, a dithered pattern, or solid. key: a name for img if it's reused (so its pattern is cached)."""
+        mode = perf.transp
+        if mode == "transparent":
+            s.blit(img, pos, special_flags=pygame.BLEND_ADD)
+            return
+        cache = self._light_cache
+        ph = perf.dither_phase()
+        ck = (key, mode, ph, img.get_size()) if key is not None else None
+        out = cache.get(ck) if ck else None
+        if out is None:
+            out = A.light_dithered(img, ph) if perf.dithering() else A.light_solid(img)
+            if ck:
+                if len(cache) > 1500:
+                    cache.clear()
+                cache[ck] = out
+        if perf.dithering():
+            s.blit(out, pos, special_flags=pygame.BLEND_ADD)
+        else:
+            s.blit(out, pos)
 
     def draw_void_aura(self, x, y, r):
         """Void tier: a hole of black ringed in white."""
@@ -1826,16 +1869,16 @@ class Game:
         inner = (int(255 * k), int(170 * k), int(60 * k)) if hell else (int(255 * k), int(255 * k), int(240 * k))
         col_s = pygame.Surface((wdt * 2, h))
         col_s.fill(outer)
-        s.blit(col_s, (gx - wdt, top), special_flags=pygame.BLEND_ADD)
+        self.blit_light(s, col_s, (gx - wdt, top))
         core = pygame.Surface((max(1, wdt // 2), h))
         core.fill(inner)
-        s.blit(core, (gx - wdt // 4, top), special_flags=pygame.BLEND_ADD)
+        self.blit_light(s, core, (gx - wdt // 4, top))
         if hell:                                # flames boil up the column
             for j in range(6):
                 fy = gy - ((t * 2.5 + j / 6) % 1.0) * h
                 sz = max(4, int(sc(34) * k))
                 img = self.flame_puff((int(seed * 10) + j) % len(self.puffs), min(len(FLAME_RAMP) - 1, 1 + j // 2), sz)
-                s.blit(img, (gx - sz / 2, fy - sz / 2), special_flags=pygame.BLEND_ADD)
+                self.blit_light(s, img, (gx - sz / 2, fy - sz / 2), key=("i", id(img)))
         er = pygame.Rect(0, 0, int(wdt * 3.2), int(wdt * 1.4))
         er.center = (gx, gy)
         pygame.draw.ellipse(s, inner, er, max(1, sc(2)))
@@ -1897,7 +1940,7 @@ class Game:
                     img.set_at((xx, yy), (int(col[0] * k * e), int(col[1] * k * e), int(col[2] * k * e)))
             self._pillar[key] = img
         pulse = 0.85 + 0.15 * math.sin(self.time * 4)
-        self.screen.blit(img, (gx - img.get_width() / 2, gy - img.get_height() + sc(4)), special_flags=pygame.BLEND_ADD)
+        self.blit_light(self.screen, img, (gx - img.get_width() / 2, gy - img.get_height() + sc(4)), key=("i", id(img)))
         self.add_glow(gx, gy, int(sc(22) * pulse), (col[0] // 4, col[1] // 4, col[2] // 4))
 
     def draw_jet_pool(self, gx, gy, hz):
@@ -2203,10 +2246,10 @@ class Game:
         bw = int(sc(12) + sc(6) * pulse)
         beam = pygame.Surface((bw * 2, h_))
         beam.fill((c[0] // 4, c[1] // 4, c[2] // 4))
-        s.blit(beam, (x - bw, y - h_), special_flags=pygame.BLEND_ADD)
+        self.blit_light(s, beam, (x - bw, y - h_))
         core = pygame.Surface((max(2, bw // 2), h_))
         core.fill((c[0] // 2, c[1] // 2, c[2] // 2))
-        s.blit(core, (x - bw // 4, y - h_), special_flags=pygame.BLEND_ADD)
+        self.blit_light(s, core, (x - bw // 4, y - h_))
         self.add_glow(x, y, int(sc(70) + sc(20) * pulse), (c[0] // 3, c[1] // 3, c[2] // 3))
         # the ring to stand in (and how far a revive has got)
         r = int(sc(40) + sc(6) * pulse)
@@ -2347,14 +2390,14 @@ class Game:
             size = max(4, int(b.r * HW * 2.4))
             shape = id(b) % len(self.puffs)
             img = self.flame_puff(shape, step, size)
-            s.blit(img, (hx - size / 2, hy - size / 2), special_flags=pygame.BLEND_ADD)
+            self.blit_light(s, img, (hx - size / 2, hy - size / 2), key=("i", id(img)))
             # trailing puff fills the gap to the previous flame so the stream reads as one roaring jet
             ta, tb = to_screen(b.x - b.vx * 0.022, b.y - b.vy * 0.022, b.z)
             img2 = self.flame_puff((shape + 2) % len(self.puffs), min(len(FLAME_RAMP) - 1, step + 1), max(4, int(size * 0.85)))
-            s.blit(img2, (ta + ox - size * 0.42, tb + oy - size * 0.42), special_flags=pygame.BLEND_ADD)
+            self.blit_light(s, img2, (ta + ox - size * 0.42, tb + oy - size * 0.42), key=("i", id(img2)))
             if t < 0.5:
                 core = self.flame_puff((shape + 1) % len(self.puffs), 0, max(3, size // 2))
-                s.blit(core, (hx - size / 4, hy - size / 4), special_flags=pygame.BLEND_ADD)
+                self.blit_light(s, core, (hx - size / 4, hy - size / 4), key=("i", id(core)))
             ga, gb = to_screen(b.x, b.y, 0)
             gl = int(70 * (1 - t))
             self.add_glow(ga + ox, gb + oy, max(3, size // 2), (gl, gl // 3, 0))
@@ -2364,10 +2407,11 @@ class Game:
             step = int(t * (len(ramp) - 1))
             size = max(4, int(b.r * HW * 2.2))
             shape = id(b) % len(self.puffs)
-            s.blit(self.flame_puff(shape, step, size, ramp), (hx - size / 2, hy - size / 2), special_flags=pygame.BLEND_ADD)
+            p1 = self.flame_puff(shape, step, size, ramp)
+            self.blit_light(s, p1, (hx - size / 2, hy - size / 2), key=("i", id(p1)))
             ta, tb = to_screen(b.x - b.vx * 0.022, b.y - b.vy * 0.022, b.z)
-            s.blit(self.flame_puff((shape + 2) % len(self.puffs), min(7, step + 1), int(size * 0.85), ramp),
-                   (ta + ox - size * 0.42, tb + oy - size * 0.42), special_flags=pygame.BLEND_ADD)
+            p2 = self.flame_puff((shape + 2) % len(self.puffs), min(7, step + 1), int(size * 0.85), ramp)
+            self.blit_light(s, p2, (ta + ox - size * 0.42, tb + oy - size * 0.42), key=("i", id(p2)))
         elif k == "nuke":
             ta, tb = to_screen(b.x - b.vx * 0.04, b.y - b.vy * 0.04, b.z)
             tx, ty = ta + ox, tb + oy
@@ -2399,7 +2443,7 @@ class Game:
             self.add_glow(hx, hy, sc(10), (40, 40, 45))
         elif k == "fireball":
             img = self.flame_puff(int(b.age * 20) % len(self.puffs), 1, sc(34))
-            s.blit(img, (hx - sc(17), hy - sc(17)), special_flags=pygame.BLEND_ADD)
+            self.blit_light(s, img, (hx - sc(17), hy - sc(17)), key=("i", id(img)))
             self.add_glow(hx, hy, sc(30), (140, 50, 8))
             pygame.draw.circle(s, (255, 240, 200), (hx, hy), sc(4))
         elif k == "orb":
@@ -2844,7 +2888,7 @@ class Game:
             quad = [(lo[j][0][0] - x0, lo[j][0][1] - y0), (lo[j + 1][0][0] - x0, lo[j + 1][0][1] - y0),
                     (hi[j + 1][0][0] - x0, hi[j + 1][0][1] - y0), (hi[j][0][0] - x0, hi[j][0][1] - y0)]
             pygame.draw.polygon(box_, fill, quad)
-        s.blit(box_, (x0, y0), special_flags=pygame.BLEND_ADD)
+        self.blit_light(s, box_, (x0, y0))
         wd = max(1, sc(3))
         for j in segs:
             pygame.draw.line(s, col, hi[j][0], hi[j + 1][0], wd)
@@ -2996,8 +3040,23 @@ class Game:
         return img
 
     def panel(self, s, rect, alpha=125):
-        bg = pygame.Surface(rect.size, pygame.SRCALPHA)
-        bg.fill((8, 8, 14, alpha))
+        """The dark box behind menu rows, cards and labels: blended, dithered, or solid (GRAPHICS > TRANSPARENCY)."""
+        mode = perf.transp
+        if mode == "opaque":
+            s.fill((8, 8, 14), rect)
+            return
+        cache = self._tint.setdefault("panelcache", {})
+        ph = perf.dither_phase()
+        key = (rect.size, alpha, mode, ph)
+        bg = cache.get(key)
+        if bg is None:
+            if len(cache) > 400:
+                cache.clear()
+            bg = pygame.Surface(rect.size, pygame.SRCALPHA)
+            bg.fill((8, 8, 14, alpha))
+            if perf.dithering():
+                bg = A.dithered(bg, phase=ph)
+            cache[key] = bg
         s.blit(bg, rect.topleft)
 
     def weapon_card(self, s, wp, x, y, compare=None, title=None, alpha=None):
@@ -3153,17 +3212,7 @@ class Game:
         s.blit(name_img, (bx, top))
         ax, ay = bx, top + sc(34)
         oy_ = top + sc(80)
-        if p.card_t > 0:
-            fade = min(1.0, p.card_t / 0.5, (3.0 - p.card_t) / 0.15 + 0.2)
-            card = self._card_surf if getattr(self, "_card_surf", None) is not None else None
-            if card is None:
-                card = self._card_surf = pygame.Surface((sc(720), sc(560)), pygame.SRCALPHA)
-            card.fill((0, 0, 0, 0))
-            r_ = self.weapon_card(card, wp, 0, 0)
-            card.set_alpha(int(255 * max(0.0, min(1.0, fade))))
-            cx_ = W - sc(16) - r_.width if right else sc(16)
-            s.blit(card, (cx_, top - sc(10) - r_.height), r_)
-            card.set_alpha(None)
+        # (the gun card that used to pop up here on a pickup or swap is gone: the message line says what you took)
         if wp.reload_t > 0:
             k = 1 - wp.reload_t / wp.st["reload"]
             s.blit(self.mid.render("RELOADING", True, (255, 200, 90)), (ax, ay))
@@ -3197,34 +3246,20 @@ class Game:
             r_ = img.get_rect(midbottom=(gx + ox, gy + oy - sc(8)))
             self.panel(s, r_.inflate(sc(14), sc(8)), 190)
             s.blit(img, r_)
-        # nearby loot comparison
+        # nearby loot: a one-line tag over it (no card - full stats are in GEAR & BACKPACK)
         lt = w.near_loot_by.get(p.idx)
         if lt is not None and p.alive:
             ox, oy = self.last_o
-            gx, gy = to_screen(lt.x, lt.y)
-            cx, cy = gx + ox + (sc(30) if not right else -sc(400)), gy + oy - sc(190)
-            cx = min(max(sc(10), cx), W - sc(385))
-            cy = min(max(sc(70), cy), H - sc(260))
+            gx, gy = to_screen(lt.x, lt.y, 1.1)
             key = "[A]" if self.on_pad(p) else "[E]"
             who = (self.pname(p) + " ") if len(w.players) > 1 else ""
-            if lt.kind == "support":
-                free = next((i for i, g in enumerate(p.gear) if g is None), None)
-                if free is not None:
-                    dest = "equips in slot %d" % (free + 1)
-                elif len(p.pack) < 8:
-                    dest = "goes to backpack"
-                else:
-                    dest = "full: swaps with %s" % p.gear[0].name
-                same = next((g for g in p.equipped() if g.kind == lt.item.kind), None)
-                self.support_card(s, lt.item, int(cx), int(cy), compare=same, title="%s%s  TAKE  (%s)" % (who, key, dest))
-            else:
-                ttl = "%s%s  TAKE  (swaps with %s)" % (who, key, wp.name)
-                if getattr(self, "_measure", None) is None:
-                    self._measure = pygame.Surface((sc(800), sc(700)), pygame.SRCALPHA)
-                r_ = self.weapon_card(self._measure, lt.item, 0, 0, compare=wp, title=ttl)      # measure, then fit on screen
-                cx = min(max(sc(10), cx), W - r_.width - sc(10))
-                cy = min(max(sc(70), cy), H - r_.height - sc(10))
-                self.weapon_card(s, lt.item, int(cx), int(cy), compare=wp, title=ttl)
+            it = lt.item
+            txt = "%s%s  TAKE  -  %s %s" % (who, key, it.rarity_name, it.name)
+            img = self.render_fit(self.small, txt, it.color, W - sc(40))
+            r_ = img.get_rect(midbottom=(gx + ox, gy + oy - sc(6)))
+            r_.clamp_ip(pygame.Rect(sc(6), sc(60), W - sc(12), H - sc(70)))
+            self.panel(s, r_.inflate(sc(12), sc(6)), 190)
+            s.blit(img, r_)
 
     def draw_team(self, s, others):
         """Net play: a slim integrity bar for each of the other players, under your own."""
@@ -3388,13 +3423,17 @@ class Game:
         "update": (("install", "DOWNLOAD AND INSTALL"), ("back", "BACK")),
         "local": (("start", "START RUN"), ("back", "BACK")),
         "online": (("host", "HOST NET GAME"), ("join", "JOIN NET GAME"), ("back", "BACK")),
-        "settings": (("demand", "DEMAND MODE"), ("perf", "SHOW DEMAND / FPS"), ("numbers", "DAMAGE NUMBERS"),
+        "settings": (("graphics", "GRAPHICS"), ("numbers", "DAMAGE NUMBERS"),
                      ("sound", "SOUND VOLUME"), ("music", "MUSIC VOLUME"), ("fullscreen", "FULLSCREEN"),
                      ("intro", "STORY AT STARTUP"), ("story", "TELL ME A NEW STORY"), ("back", "BACK")),
+        "graphics": (("demand", "RESOLUTION"), ("particles", "PARTICLES"), ("weather", "WEATHER"),
+                     ("transp", "TRANSPARENCY"), ("perf", "SHOW DEMAND / FPS"), ("back", "BACK")),
         "pause": (("resume", "RESUME"), ("gear", "GEAR & BACKPACK"), ("settings", "SETTINGS"), ("quit_title", "QUIT TO TITLE")),
     }
-    PAGE_TITLES = {"local": "LOCAL PLAY", "online": "ONLINE PLAY", "settings": "SETTINGS", "update": "UPDATE"}
-    SETTINGS = ("demand", "perf", "numbers", "sound", "music", "fullscreen", "intro")  # rows with a value (LEFT / RIGHT change it)
+    PAGE_TITLES = {"local": "LOCAL PLAY", "online": "ONLINE PLAY", "settings": "SETTINGS", "graphics": "GRAPHICS",
+                   "update": "UPDATE"}
+    SETTING_PAGES = ("settings", "graphics")       # pages of rows with values (LEFT / RIGHT change them)
+    SETTINGS = ("demand", "particles", "weather", "transp", "perf", "numbers", "sound", "music", "fullscreen", "intro")
     SETTING_HELP = {
         "perf": "A corner readout of the demand mode really running, its sprite size, resolution and frame rate (F3 any time).",
         "numbers": "Coloured damage numbers over whatever you hit (also Q / Y on the pause screen).",
@@ -3402,6 +3441,11 @@ class Game:
         "music": "Volume of the soundtrack.",
         "fullscreen": "Fill the screen, or play in a window (F11 any time).",
         "intro": "Show a new escape story every time the game starts.",
+        "graphics": "Resolution, particles, weather and transparency - how hard this machine works.",
+        "particles": "Sparks, smoke, blood and gibs: what share of them this machine draws. Graphics only.",
+        "weather": "The snow, ash and embers drifting over the screen (OFF for none).",
+        "transp": "See-through things (glows, beams, smoke, shadows, panels, walls in front of you): blended; a checker "
+                  "pattern flipped every frame (HIGH-SPEED DITHER); a still checker (DITHERED); or solid (OPAQUE).",
         "story": "Generate a fresh escape story and play it now.",
         "back": "Settings are saved as you change them.",
     }
@@ -3409,7 +3453,7 @@ class Game:
     def menu_page(self):
         """The menu page on screen: a title page, or the pause screen's menu / settings."""
         if self.state == "pause":
-            return "pause" if self.pause_page == "menu" else "settings"
+            return "pause" if self.pause_page == "menu" else ("graphics" if self.pause_page == "graphics" else "settings")
         return self.title_page
 
     def page_items(self, page):
@@ -3417,6 +3461,7 @@ class Game:
         if page == "settings":
             if self.state == "pause":
                 items = [it for it in items if it[0] != "story"]
+        elif page == "graphics":
             if perf.needs_restart():
                 items.insert(1, ("restart", "RESTART NOW TO APPLY"))
         elif page == "pause" and self.net is not None:
@@ -3497,11 +3542,16 @@ class Game:
 
     def menu_back(self):
         if self.state == "pause":
-            if self.pause_page == "settings":
+            if self.pause_page == "graphics":
+                self.pause_page, self.menu_i = "settings", 0
+            elif self.pause_page == "settings":
                 self.pause_page, self.menu_i = "menu", 2
             else:
                 self.state = "play"
             sfx.play("tink", 0.5)
+        elif self.title_page == "graphics":
+            self.title_go("settings")
+            self.menu_i = 0
         else:
             self.title_go("main")
 
@@ -3542,12 +3592,12 @@ class Game:
     def draw_pause_menu(self, s):
         self.overlay(s, 200)
         page = self.menu_page()
-        self.center_text(s, self.big, "SETTINGS" if page == "settings" else ("MENU" if self.net is not None else "PAUSED"),
+        self.center_text(s, self.big, self.PAGE_TITLES[page] if page in self.SETTING_PAGES else ("MENU" if self.net is not None else "PAUSED"),
                          sc(48), (235, 240, 255))
         if self.net is not None:
             self.center_text(s, self.small, "The game keeps running for everyone while you're in here", sc(92), (255, 170, 130))
         self.draw_menu_items(s)
-        if page == "settings":
+        if page in self.SETTING_PAGES:
             self.draw_title_settings(s)
             hint = "UP / DOWN choose   -   LEFT / RIGHT change   -   %s back" % ("B" if self.on_pad() else "ESC")
         else:
@@ -3584,6 +3634,12 @@ class Game:
     def setting_value(self, key):
         if key == "demand":
             return perf.MODES[perf.local]["label"]
+        if key == "particles":
+            return "%d%%" % round(perf.particles * 100)
+        if key == "weather":
+            return "%d%%" % round(perf.weather * 100) if perf.weather > 0 else "OFF"
+        if key == "transp":
+            return perf.TRANSP_LABEL[perf.transp]
         if key == "perf":
             return "ON" if self.show_perf else "OFF"
         if key in ("sound", "music"):
@@ -3597,7 +3653,20 @@ class Game:
             if not wrap and not 0 <= i < len(perf.ORDER):
                 return
             perf.local = perf.ORDER[i % len(perf.ORDER)]
+            perf.apply_preset(perf.local)               # fills in its particles / weather / transparency
             self.update_caption()
+        elif key in ("particles", "weather"):
+            steps = perf.PARTICLE_STEPS if key == "particles" else perf.WEATHER_STEPS
+            v = perf.step(steps, getattr(perf, key), -d, wrap)     # RIGHT = more
+            if v is None:
+                return
+            setattr(perf, key, v)
+        elif key == "transp":
+            v = perf.step(perf.TRANSP, perf.transp, d, wrap)
+            if v is None:
+                return
+            perf.transp = v
+            self._tint.pop("panelcache", None)
         elif key == "perf":
             self.show_perf = not self.show_perf
         elif key in ("sound", "music"):
@@ -3651,7 +3720,7 @@ class Game:
         rects = self.title_menu_rects()
         click = self.menu_mouse(rects)
         key = items[self.menu_i][0]
-        if page == "settings" and key in self.SETTINGS and click is None:
+        if page in self.SETTING_PAGES and key in self.SETTINGS and click is None:
             d = self.any_pressed("nav_right") - self.any_pressed("nav_left")
             if d:
                 self.change_setting(key, d)
@@ -3662,10 +3731,10 @@ class Game:
 
     def title_select(self, key, click=None, rect=None):
         page = self.menu_page()
-        if page == "settings" and key in self.SETTINGS:
+        if page in self.SETTING_PAGES and key in self.SETTINGS:
             left = click is not None and rect.right - sc(190) <= click[0] < rect.right - sc(130)   # the "<" steps down
             self.change_setting(key, -1 if left else 1, wrap=True)
-        elif key in ("local", "online", "settings"):
+        elif key in ("local", "online", "settings", "graphics"):
             self.title_go(key)
         elif key == "update":
             if self.updater.status in ("idle", "error", "current"):
@@ -3819,6 +3888,7 @@ class Game:
                            "online": (sc(320), sc(44), sc(12), sc(316)),
                            "pause": (sc(360), sc(46), sc(14), sc(170)),
                            "settings": (sc(560), sc(36), sc(8), sc(100)),
+                           "graphics": (sc(560), sc(40), sc(10), sc(110)),
                            "update": (sc(380), sc(44), sc(12), sc(340))}[page]
         if page == "settings" and n > 8:          # more rows (RESTART NOW): pack them tighter
             h_, gap, y0 = (sc(32), sc(7), sc(96)) if n == 9 else (sc(30), sc(6), sc(92))
@@ -3876,7 +3946,7 @@ class Game:
         pad = self.on_pad()
         back = ("" if page == "main" else "B back") if pad else ("ESC quit" if page == "main" else "ESC back")
         hint = ("D-PAD choose   -   A select" if pad else "UP / DOWN choose   -   ENTER select") + ("   -   " + back if back else "")
-        if page == "settings":
+        if page in self.SETTING_PAGES:
             hint = ("D-PAD choose   -   LEFT / RIGHT change" if pad else "UP / DOWN choose   -   LEFT / RIGHT change") + "   -   " + back
         elif page == "local":
             hint = ("LEFT / RIGHT your body" + (" (each player on their own controller)" if len(self.inputs) > 1 else "")
@@ -3892,8 +3962,8 @@ class Game:
             self.panel(s, r, 220 if on else 175)
             pygame.draw.rect(s, (255, 230, 120) if on else (70, 76, 96), r, max(2, sc(3)) if on else 1)
             col = (255, 255, 255) if on else (165, 170, 185)
-            f = self.font if page == "settings" else self.mid
-            if page == "settings" and key in self.SETTINGS:
+            f = self.font if page in self.SETTING_PAGES else self.mid
+            if page in self.SETTING_PAGES and key in self.SETTINGS:
                 vx = r.right - sc(150)
                 img = self.render_fit(f, label, col, vx - sc(40) - (r.x + sc(16)))
                 s.blit(img, (r.x + sc(16), r.centery - img.get_height() / 2))
@@ -4019,12 +4089,16 @@ class Game:
         if self.player_name:
             self.center_text(s, self.small, "Your name: %s  (N in the lobby to change it)" % self.player_name, sc(282), (255, 220, 120))
 
+    def draw_title_graphics(self, s):
+        self.draw_title_settings(s)
+
     def draw_title_settings(self, s):
-        items = self.page_items("settings")
+        items = self.page_items(self.menu_page())
         key = items[min(self.menu_i, len(items) - 1)][0]
         if key == "demand":
             dm = perf.MODES[perf.local]
-            help_ = "%s: %s. Graphics only - the game plays the same." % (dm["label"], dm["blurb"])
+            help_ = "%s: %s. Picking one also sets the three below to suit; change them after if you like." % (
+                dm["label"], dm["blurb"])
             if perf.is_raspberry_pi():
                 help_ += " (This looks like a Raspberry Pi.)"
             if os.environ.get("SKULLS_DEMAND"):
@@ -4038,7 +4112,7 @@ class Game:
             help_ = self.SETTING_HELP.get(key, "")
         self.center_text(s, self.font, help_, H - sc(48), (170, 185, 210))
         if perf.needs_restart():
-            self.center_text(s, self.font, "Particles change now; the sprite size changes on a restart (RESTART NOW, or next launch).",
+            self.center_text(s, self.font, "The rest change now; the resolution changes on a restart (RESTART NOW, or next launch).",
                              H - sc(72), (255, 170, 90))
 
     def draw_char_row(self, s, who, row_y, chars=None, tag_dy=128):

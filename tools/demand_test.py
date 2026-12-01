@@ -46,12 +46,14 @@ for mode in ("high", "mid", "low"):
 check(stats["high"] == stats["mid"] == stats["low"], "HIGH, MID and LOW put the same monsters down, with the same health, speed and aggression")
 check(not hasattr(perf, "sim") and not hasattr(perf, "S"), "there's no gameplay side to the demand mode any more")
 
-# ---- the settings page steps it (LEFT / RIGHT, or A to cycle) and saves
+# ---- GRAPHICS > RESOLUTION steps it (LEFT / RIGHT, or A to cycle) and saves
 perf.local = "high"
-g.state, g.world, g.title_page, g.menu_i = "title", None, "settings", 0
+check([k for k, _ in g.page_items("settings")][0] == "graphics", "SETTINGS opens with GRAPHICS")
+g.state, g.world, g.title_page, g.menu_i = "title", None, "graphics", 0
 g.inputs[0].pressed = {"nav_left"}
 g.update(1 / 60)
-check(perf.local == "mid", "LEFT on SETTINGS > DEMAND MODE steps HIGH -> MID")
+check(perf.local == "mid" and perf.particles == perf.PRESET["mid"][0],
+      "LEFT on GRAPHICS > RESOLUTION steps HIGH -> MID (and fills in MID's particles / weather / transparency)")
 g.inputs[0].pressed = {"a"}
 g.update(1 / 60)
 check(perf.local == "high", "A on it cycles round (MID -> HIGH)")
@@ -95,6 +97,7 @@ from world import Particle  # noqa: E402
 got = {}
 for mode in ("high", "mid", "low"):
     perf.local = mode
+    perf.apply_preset(mode)
     g.new_world(1)
     w = g.world
     w.particles = []
@@ -114,9 +117,9 @@ for mode in ("high", "mid", "low"):
     got[mode] = (sparks, rings, len(w.gibs))
     print("    %-4s  %3d / 400 sparks   %2d / 20 rings   %3d gibs from 10 zombies" % ((mode,) + got[mode]))
 hi_, mi_, lo_ = got["high"], got["mid"], got["low"]
-check(hi_[0] == 400 and 0.35 < lo_[0] / 400 < 0.55 and lo_[0] < mi_[0] < hi_[0], "LOW spawns under half the particles, MID ~70%")
+check(hi_[0] == 400 and 0.35 < lo_[0] / 400 < 0.55 and lo_[0] < mi_[0] < hi_[0], "LOW's preset spawns under half the particles, MID's more")
 check(lo_[1] == 20, "...but never skips rings (they show blast reach)")
-check(lo_[2] <= hi_[2] * 0.45 and lo_[2] < mi_[2] < hi_[2], "fewer gibs: MID %d, LOW %d vs HIGH %d" % (mi_[2], lo_[2], hi_[2]))
+check(lo_[2] <= hi_[2] * 0.5 and lo_[2] < mi_[2] < hi_[2], "fewer gibs (they follow PARTICLES): MID %d, LOW %d vs HIGH %d" % (mi_[2], lo_[2], hi_[2]))
 perf.local = "high"
 
 # ---- LOW draws with half-size sprites at 960 x 540 (a fresh process: the sprite size is fixed at startup)
@@ -143,8 +146,8 @@ perf.boot, perf.local = "high", "low"
 check(perf.needs_restart(), "switching to LOW in game asks for a restart to change the sprites")
 perf.boot, perf.local = "low", "superlight"
 check(perf.needs_restart(), "...and so does LOW -> SUPERLIGHT")
-check(perf.ORDER[0] == "superlight" and perf.MODES["superlight"]["fx"] < perf.MODES["low"]["fx"]
-      and perf.MODES["superlight"]["gibs"] < perf.MODES["low"]["gibs"], "SUPERLIGHT is the lightest: fewer effects than LOW")
+check(perf.ORDER[0] == "superlight" and perf.PRESET["superlight"][0] < perf.PRESET["low"][0]
+      and perf.PRESET["superlight"][1] < perf.PRESET["low"][1], "SUPERLIGHT's preset is the lightest: fewer effects than LOW")
 perf.boot, perf.local = "high", "high"
 
 # ---- weather thins at once
@@ -153,20 +156,29 @@ amb = M.Ambient("snow")
 drawn = {}
 for mode in ("high", "low"):
     perf.local = mode
+    perf.apply_preset(mode)
     calls = []
     orig = pygame.draw.circle
     pygame.draw.circle = lambda *a_, **k: calls.append(1)
     amb.update_draw(g.screen, 1 / 60, 0, 0, 0.0, g.add_glow)
     pygame.draw.circle = orig
     drawn[mode] = len(calls)
-check(drawn["low"] < drawn["high"] * 0.45, "LOW draws about a third of the snow (%d vs %d flakes)" % (drawn["low"], drawn["high"]))
+check(drawn["low"] < drawn["high"] * 0.6, "LOW's preset draws about half the snow (%d vs %d flakes)" % (drawn["low"], drawn["high"]))
+perf.weather = 0.0
+calls = []
+orig = pygame.draw.circle
+pygame.draw.circle = lambda *a_, **k: calls.append(1)
+amb.update_draw(g.screen, 1 / 60, 0, 0, 0.0, g.add_glow)
+pygame.draw.circle = orig
+check(not calls, "WEATHER OFF draws none")
 perf.local = "high"
+perf.apply_preset("high")
 
 # ---- seeing what's running: the window title, the F3 readout
 perf.boot = perf.local = "high"
 g.update_caption()
 check("HIGH" in pygame.display.get_caption()[0], "the window title names the mode (%s)" % pygame.display.get_caption()[0])
-g.state, g.world, g.title_page, g.menu_i = "title", None, "settings", 0
+g.state, g.world, g.title_page, g.menu_i = "title", None, "graphics", 0
 g._mouse_pos = pygame.mouse.get_pos()          # (the mouse sits still, so it doesn't pick a row)
 g.inputs[0].pressed = {"nav_left"}
 g.update(1 / 60)
@@ -183,14 +195,14 @@ for _ in range(5):
 g.draw()
 g.draw_perf(g.screen)
 pygame.image.save(g.screen, os.path.join(out, "readout_play.png"))
-rows = [k for k, _ in g.page_items("settings")]
-check("perf" in rows, "SETTINGS has SHOW DEMAND / FPS")
+rows = [k for k, _ in g.page_items("graphics")]
+check("perf" in rows and {"particles", "weather", "transp"} <= set(rows), "GRAPHICS has PARTICLES, WEATHER, TRANSPARENCY and SHOW DEMAND / FPS")
 
 # ---- RESTART NOW appears when the sprite size would change
 perf.boot, perf.local = "high", "low"
-g.state, g.world, g.title_page = "title", None, "settings"
-rows = [k for k, _ in g.page_items("settings")]
-check(rows[:2] == ["demand", "restart"], "switching to LOW adds RESTART NOW TO APPLY under DEMAND MODE")
+g.state, g.world, g.title_page = "title", None, "graphics"
+rows = [k for k, _ in g.page_items("graphics")]
+check(rows[:2] == ["demand", "restart"], "switching to LOW adds RESTART NOW TO APPLY under RESOLUTION")
 g.menu_i = 1
 g.draw()
 pygame.image.save(g.screen, os.path.join(out, "settings_restart.png"))
@@ -267,6 +279,63 @@ check(g.state == "pause" and g.world is w0, "QUIT TO TITLE asks first")
 pygame.image.save(g.screen, os.path.join(out, "pause_quit_sure.png"))
 press("a")
 check(g.state == "title" and g.title_page == "main" and g.world is None, "...and the second press goes to the title screen")
+
+# ---- GRAPHICS: particles, weather and transparency on their own
+import json  # noqa: E402
+import assets as AS  # noqa: E402
+perf.apply_preset("high")
+g.state, g.world, g.title_page = "title", None, "graphics"
+rows = [k for k, _ in g.page_items("graphics")]
+g.menu_i = rows.index("particles")
+g.inputs[0].pressed = {"nav_left"}
+g.update(1 / 60)
+check(perf.particles == 0.8, "LEFT on PARTICLES steps 100%% -> 80%% (%s)" % g.setting_value("particles"))
+g.inputs[0].pressed = {"nav_right"}
+g.update(1 / 60)
+g.update(1 / 60)
+check(perf.particles == 1.0, "RIGHT takes it back up, and stops at 100%%" if False else "RIGHT takes it back up, and stops at 100 percent")
+g.menu_i = rows.index("weather")
+for _ in range(6):
+    g.inputs[0].pressed = {"nav_left"}
+    g.update(1 / 60)
+check(perf.weather == 0.0 and g.setting_value("weather") == "OFF", "WEATHER steps all the way down to OFF")
+g.inputs[0].pressed = set()
+spr_ = g.spr["wall_tech"] if "wall_tech" in g.spr else next(iter(g.spr.values()))
+img = spr_.get(spr_.first_anim, 0, 0)
+looks = {}
+for mode in perf.TRANSP:
+    perf.transp = mode
+    f_ = spr_.faded(img)
+    al = pygame.surfarray.array_alpha(f_)
+    sm = M.smoke_surf(20, 150, (120, 120, 120))
+    sa = pygame.surfarray.array_alpha(sm)
+    looks[mode] = (f_.get_alpha(), set(int(v) for v in al.flatten()) <= {0, 255}, set(int(v) for v in sa.flatten()) <= {0, 255})
+check(looks["transparent"][0] == 90 and not looks["transparent"][2], "TRANSPARENT: walls in front blend, smoke is soft")
+check(looks["dithered"][1] and looks["dithered"][2], "DITHERED: walls in front and smoke are a pattern of fully-on / fully-off pixels")
+check(looks["opaque"][1] and looks["opaque"][2], "OPAQUE: smoke is solid; walls in front keep the pattern so you can still see yourself")
+perf.transp = "opaque"
+probe = pygame.Surface((40, 20))
+probe.fill((200, 0, 0))
+g.panel(probe, pygame.Rect(0, 0, 40, 20), 125)
+check(probe.get_at((10, 10))[:3] == (8, 8, 14), "OPAQUE panels are solid boxes")
+perf.particles, perf.weather, perf.transp = 0.3, 0.25, "dithered"
+g.save_settings()
+saved = json.load(open(os.environ["SKULLS_SAVE"])) if os.environ.get("SKULLS_SAVE") not in (None, os.devnull) else None
+perf.apply_preset("high")
+if saved is not None:
+    perf.load_detail(saved)
+    check((perf.particles, perf.weather, perf.transp) == (0.3, 0.25, "dithered"), "the graphics settings are saved and read back")
+else:
+    perf.load_detail({"particles": 0.3, "weather": 0.25, "transp": "dithered"})
+    check((perf.particles, perf.weather, perf.transp) == (0.3, 0.25, "dithered"), "the graphics settings read back from a save")
+perf.apply_preset("high")
+code = ("import assets, main; g = main.Game(windowed=True); print('RES', assets.TILE_W, g.screen.get_size()[0], g.screen.get_size()[1])")
+env = dict(os.environ, SKULLS_DEMAND="mid")
+env.pop("SKULLS_RES", None)
+o = subprocess.run([sys.executable, "-c", code], cwd=os.path.join(ROOT, "game"), env=env, capture_output=True, text=True).stdout
+mid = [int(v) for v in next((ln for ln in o.splitlines() if ln.startswith("RES")), "RES 0 0 0").split()[1:]]
+if AS._FULL_W >= 128:
+    check(mid == [96, 1440, 810], "MID is a real middle: three-quarter sprites at 1440 x 810 (%s)" % mid)
 
 print("FAILED: %d" % len(fails) if fails else "all demand checks passed")
 sys.exit(1 if fails else 0)

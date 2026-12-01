@@ -133,10 +133,17 @@ hides after 5 seconds without mouse movement.
 - **Settings:** demand mode, the demand / FPS readout, damage numbers, sound and music volume, fullscreen, and
   whether the story plays at startup ("Tell me a new story" plays a fresh one any time). Everything is saved as
   you change it. Settings are also on the pause menu.
-- **Demand mode (Settings)** steps HIGH / MID / LOW / SUPERLIGHT. It only changes the graphics: every mode has the same
+- **Settings > Graphics:** RESOLUTION, PARTICLES, WEATHER and TRANSPARENCY, each set on its own (picking a
+  resolution fills in suggested values for the other three).
+  - PARTICLES: 100% down to 10% of the sparks, smoke, blood and gibs. WEATHER: 100% down to OFF.
+  - TRANSPARENCY, for everything see-through (glows, beams and columns of light, flames, smoke, shadows, menu
+    panels, walls in front of you): TRANSPARENT (blended); HIGH-SPEED DITHER (a checker pattern that flips every
+    frame, so it averages out like real transparency); DITHERED (a still checker); OPAQUE (solid: glows off,
+    beams and smoke solid - walls in front of you keep the checker so you can always see yourself).
+- **Resolution** (it was "demand mode") steps HIGH / MID / LOW / SUPERLIGHT. It only changes the graphics: every mode has the same
   monsters, with the same health and behaviour, so players on different modes can share a net game.
   - HIGH: full-size sprites at full resolution, every particle and gib.
-  - MID: full-size sprites, about 70% of the particles and 60% of the gibs and weather (snow, ash, embers).
+  - MID: three-quarter-size sprites at 1440 x 810.
   - LOW: half-size sprites drawn at 960 x 540 and stretched to the screen (about a third of the drawing work),
     about 45% of the particles and a third of the gibs and weather.
   - SUPERLIGHT: quarter-size (32-pixel) sprites drawn at 480 x 270 - a quarter of LOW's drawing again - and the

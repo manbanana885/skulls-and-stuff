@@ -24,9 +24,7 @@ _FULL_W = (_manifest or {}).get("_meta", {}).get("tile_w", 64)
 # installed (the PC set is 128, the Raspberry Pi edition's already 64); never bigger than what's installed
 import perf  # noqa: E402
 _TARGET = perf.target_tile()
-SHRINK = 1.0
-while _TARGET and _FULL_W * SHRINK > _TARGET:
-    SHRINK /= 2
+SHRINK = min(1.0, _TARGET / _FULL_W) if _TARGET else 1.0     # MID 96 = 3/4, LOW 64 = 1/2, SUPERLIGHT 32 = 1/4
 HALF = SHRINK < 1.0
 TILE_W = int(_FULL_W * SHRINK)
 S = TILE_W / 64.0            # global pixel scale (1 = 64px tiles, 2 = 128px tiles)
@@ -74,6 +72,73 @@ def outlined(surf, color=(10, 6, 10)):
     return out
 
 
+_BAYER = None
+
+
+def dithered(surf, alpha=255, phase=0):
+    """A copy where every pixel is either fully shown or not at all, in a fine 4x4 checker (ordered dither):
+    see-through by pattern instead of by blending. alpha scales how much of it shows."""
+    global _BAYER
+    import numpy as np
+    if _BAYER is None:
+        b = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.float32)
+        _BAYER = (b + 0.5) / 16.0
+    out = surf.copy()
+    w, h = out.get_size()
+    a = pygame.surfarray.pixels_alpha(out)
+    thr = np.tile(_BAYER, ((w + 3) // 4, (h + 3) // 4))[:w, :h]
+    if phase:
+        thr = (thr + 0.5) % 1.0                     # the complementary pattern (HIGH-SPEED DITHER's other frame)
+    a[:] = np.where(a.astype(np.float32) * (alpha / 255.0) / 255.0 > thr, 255, 0).astype(a.dtype)
+    del a
+    return out
+
+
+def _light_arrays(surf):
+    import numpy as np
+    rgb = pygame.surfarray.array3d(surf).astype(np.float32)
+    k = rgb.max(axis=2) / 255.0                      # how lit each pixel is
+    return np, rgb, k
+
+
+def light_dithered(surf, phase=0):
+    """Additive light (a glow, a beam, a flame) as a pattern: each pixel fully lit or off, in the same 4x4
+    checker as everything else dithered - lit as often as it was bright, so on average it adds the same light."""
+    global _BAYER
+    np, rgb, k = _light_arrays(surf)
+    if _BAYER is None:
+        dithered(pygame.Surface((1, 1), pygame.SRCALPHA))        # builds the matrix
+    w, h = surf.get_size()
+    thr = np.tile(_BAYER, ((w + 3) // 4, (h + 3) // 4))[:w, :h]
+    if phase:
+        thr = (thr + 0.5) % 1.0
+    # how often to light each pixel: at most half the time, so even a glow's bright middle is a pattern (and
+    # HIGH-SPEED DITHER visibly swaps it every frame) - lit at the brightness that keeps the total light the same
+    kmax = max(float(k.max()), 1e-6)
+    cover = 0.5 * k / kmax
+    on = cover > thr
+    boost = np.where(cover > 0, 1.0 / np.maximum(cover, 1e-6), 0.0)[..., None]
+    lit = np.clip(rgb * boost, 0, 255)              # lit cover of the time at rgb / cover: the same light on average
+    out_rgb = np.where(on[..., None], lit, 0).astype(np.uint8)
+    out = pygame.Surface((w, h))
+    pygame.surfarray.blit_array(out, out_rgb)
+    return out
+
+
+def light_solid(surf, cut=0.22):
+    """Additive light drawn solid (TRANSPARENCY: OPAQUE): its bright part as plain colour, the faint edge gone."""
+    np, rgb, k = _light_arrays(surf)
+    w, h = surf.get_size()
+    peak = max(1e-6, float(k.max()))
+    out = pygame.Surface((w, h), pygame.SRCALPHA)
+    col = np.clip(rgb / peak, 0, 255).astype(np.uint8)
+    pygame.surfarray.blit_array(out, col)
+    a = pygame.surfarray.pixels_alpha(out)
+    a[:] = np.where(k / peak > cut, 255, 0).astype(a.dtype)
+    del a
+    return out
+
+
 class Sprite:
     def __init__(self, name, meta, outline=False):
         self.name = name
@@ -115,11 +180,19 @@ class Sprite:
         return s
 
     def faded(self, surf, alpha=90):
-        s = self._fade.get(id(surf))
+        """See-through (a wall in front of you): blended, or - GRAPHICS > TRANSPARENCY dithered / opaque -
+        a checker pattern (walls in front stay patterned even on OPAQUE, so you can always see yourself)."""
+        mode = "blend" if perf.transp == "transparent" else "dither"
+        ph = perf.dither_phase()
+        key = (id(surf), mode, alpha, ph)
+        s = self._fade.get(key)
         if s is None:
-            s = surf.copy()
-            s.set_alpha(alpha)
-            self._fade[id(surf)] = s
+            if mode == "blend":
+                s = surf.copy()
+                s.set_alpha(alpha)
+            else:
+                s = dithered(surf, alpha, ph)
+            self._fade[key] = s
         return s
 
 
@@ -154,12 +227,20 @@ _shadow_cache = {}
 
 
 def shadow(rx):
+    """The soft shadow under things: blended, dithered, or a solid dark ellipse (GRAPHICS > TRANSPARENCY)."""
     rx = max(2, int(rx))
-    s = _shadow_cache.get(rx)
+    mode = perf.transp
+    ph = perf.dither_phase()
+    s = _shadow_cache.get((rx, mode, ph))
     if s is None:
         s = pygame.Surface((rx * 2, rx), pygame.SRCALPHA)
-        pygame.draw.ellipse(s, (0, 0, 0, 90), s.get_rect())
-        _shadow_cache[rx] = s
+        if mode == "opaque":
+            pygame.draw.ellipse(s, (22, 20, 24, 255), s.get_rect())
+        else:
+            pygame.draw.ellipse(s, (0, 0, 0, 90), s.get_rect())
+            if perf.dithering():
+                s = dithered(s, phase=ph)
+        _shadow_cache[(rx, mode, ph)] = s
     return s
 
 
