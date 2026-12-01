@@ -124,13 +124,15 @@ import subprocess  # noqa: E402
 code = ("import assets, main; g = main.Game(windowed=True); "
         "print('RES', assets.TILE_W, g.screen.get_size()[0], g.screen.get_size()[1], g.spr['zombie'].get('walk', 0).get_width())")
 res = {}
-for mode in ("low", "high"):
+for mode in ("superlight", "low", "high"):
     env = dict(os.environ, SKULLS_DEMAND=mode)
     env.pop("SKULLS_RES", None)
     o = subprocess.run([sys.executable, "-c", code], cwd=os.path.join(ROOT, "game"), env=env, capture_output=True, text=True).stdout
     line = next((ln for ln in o.splitlines() if ln.startswith("RES")), "RES 0 0 0 0")
     res[mode] = [int(v) for v in line.split()[1:]]
-print("    tile / screen / zombie width:  LOW %s   HIGH %s" % (res["low"], res["high"]))
+print("    tile / screen / zombie width:  SUPERLIGHT %s   LOW %s   HIGH %s" % (res["superlight"], res["low"], res["high"]))
+check(res["superlight"][:3] == [32, 480, 270] and abs(res["superlight"][3] * 2 - res["low"][3]) <= 2,
+      "SUPERLIGHT starts with 32-pixel sprites at 480 x 270 - half LOW's again, from either sprite set")
 full = res["high"][0] >= 128
 if full:
     check(res["low"][:3] == [res["high"][0] // 2, 960, 540] and abs(res["low"][3] * 2 - res["high"][3]) <= 2,
@@ -139,7 +141,11 @@ else:
     check(res["low"][0] == res["high"][0], "a small sprite set (Pi edition) is used as it is")
 perf.boot, perf.local = "high", "low"
 check(perf.needs_restart(), "switching to LOW in game asks for a restart to change the sprites")
-perf.local = "high"
+perf.boot, perf.local = "low", "superlight"
+check(perf.needs_restart(), "...and so does LOW -> SUPERLIGHT")
+check(perf.ORDER[0] == "superlight" and perf.MODES["superlight"]["fx"] < perf.MODES["low"]["fx"]
+      and perf.MODES["superlight"]["gibs"] < perf.MODES["low"]["gibs"], "SUPERLIGHT is the lightest: fewer effects than LOW")
+perf.boot, perf.local = "high", "high"
 
 # ---- weather thins at once
 import main as M  # noqa: E402

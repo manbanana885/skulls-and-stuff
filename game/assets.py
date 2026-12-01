@@ -20,11 +20,15 @@ def _read_manifest():
 
 _manifest = _read_manifest()
 _FULL_W = (_manifest or {}).get("_meta", {}).get("tile_w", 64)
-# LOW demand: half-size sprites (and so a 960 x 540 frame) from the full-size set; a set that's already small
-# (the Raspberry Pi edition's) is used as it is
+# LOW demand: 64-pixel tiles (a 960 x 540 frame), SUPERLIGHT: 32 (480 x 270), shrunk from whatever set is
+# installed (the PC set is 128, the Raspberry Pi edition's already 64); never bigger than what's installed
 import perf  # noqa: E402
-HALF = perf.half_res() and _FULL_W >= 128
-TILE_W = _FULL_W // 2 if HALF else _FULL_W
+_TARGET = perf.target_tile()
+SHRINK = 1.0
+while _TARGET and _FULL_W * SHRINK > _TARGET:
+    SHRINK /= 2
+HALF = SHRINK < 1.0
+TILE_W = int(_FULL_W * SHRINK)
 S = TILE_W / 64.0            # global pixel scale (1 = 64px tiles, 2 = 128px tiles)
 
 # 2:1 dimetric projection, must match the Blender camera (rot 60/0/135)
@@ -77,7 +81,7 @@ class Sprite:
         self.anims = meta["anims"]
         self.ax, self.ay = meta["anchor"]
         if HALF:
-            self.ax, self.ay = self.ax / 2, self.ay / 2
+            self.ax, self.ay = self.ax * SHRINK, self.ay * SHRINK
         self.frames = {}
         for anim, n in self.anims.items():
             per_dir = []
@@ -88,7 +92,7 @@ class Sprite:
                     s = pygame.image.load(p).convert_alpha()
                     if HALF:
                         w, h = s.get_size()
-                        s = pygame.transform.smoothscale(s, (max(1, round(w / 2)), max(1, round(h / 2))))
+                        s = pygame.transform.smoothscale(s, (max(1, round(w * SHRINK)), max(1, round(h * SHRINK))))
                     if outline:
                         s = outlined(s)
                     fr.append(s)
