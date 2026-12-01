@@ -30,7 +30,8 @@ rnd = random.Random()
 
 
 def sc(v):
-    return int(v * S)
+    r = int(v * S)
+    return r if r or v <= 0 else 1          # never round a real size down to 0 (a 0-wide outline draws filled)
 
 
 # ================================================================ input
@@ -631,11 +632,13 @@ class Game:
         self.update_caption()
         self.spr = load_all()
         self._fit_cache = {}                  # render_fit: lines shrunk to the space they're drawn in
-        self.font = pygame.font.Font(None, sc(22))
-        self.mid = pygame.font.Font(None, sc(34))
-        self.big = pygame.font.Font(None, sc(78))
-        self.small = pygame.font.Font(None, sc(18))
-        self.ammo_font = pygame.font.Font(None, sc(50))
+        # SUPERLIGHT draws at 480 x 270: keep text big enough to read once it's stretched to the screen
+        # (lines that then run long are shrunk to their boxes by render_fit)
+        self.font = pygame.font.Font(None, max(sc(22), 13))
+        self.mid = pygame.font.Font(None, max(sc(34), 17))
+        self.big = pygame.font.Font(None, max(sc(78), 39))
+        self.small = pygame.font.Font(None, max(sc(18), 11))
+        self.ammo_font = pygame.font.Font(None, max(sc(50), 25))
         self._tint = {}
         self._p2 = {}
         self._pillar = {}
@@ -2899,7 +2902,7 @@ class Game:
                 col = (110, 255, 120) if better else (255, 100, 90)
             col_x = x + sc(12) + (i % 3) * sc(118)
             row_y = cy + (i // 3) * sc(22)
-            s.blit(self.small.render(lbl, True, (130, 135, 150)), (col_x, row_y))
+            s.blit(self.render_fit(self.small, lbl, (130, 135, 150), sc(62)), (col_x, row_y))
             s.blit(self.small.render(val, True, col), (col_x + sc(66), row_y))
         return rect
 
@@ -3096,7 +3099,7 @@ class Game:
                     pass
             col_x = cx + (i % 3) * sc(118)
             row_y = cy + (i // 3) * sc(22)
-            s.blit(self.small.render(lbl, True, (130, 135, 150)), (col_x, row_y))
+            s.blit(self.render_fit(self.small, lbl, (130, 135, 150), sc(52)), (col_x, row_y))
             s.blit(self.small.render(val, True, col), (col_x + sc(56), row_y))
         return rect
 
@@ -3505,7 +3508,7 @@ class Game:
     def update_caption(self):
         import assets
         pygame.display.set_caption("Skulls & Stuff   [%s demand - %s sprites]" % (
-            perf.MODES[perf.local]["label"], "half-size" if assets.HALF else "full-size"))
+            perf.MODES[perf.local]["label"], perf.size_word(assets.TILE_W)))
 
     def toggle_perf(self):
         self.show_perf = not self.show_perf
@@ -3518,7 +3521,7 @@ class Game:
         fps = self._clock.get_fps() if self._clock else 0.0
         w = self.world if self.state not in ("title", "intro") else None
         lines = [("DEMAND %s" % dm["label"], (120, 230, 255)),
-                 ("%s sprites (tile %d px)  -  drawing at %d x %d" % ("half-size" if assets.HALF else "full-size",
+                 ("%s sprites (tile %d px)  -  drawing at %d x %d" % (perf.size_word(assets.TILE_W),
                                                                      assets.TILE_W, W, H), (215, 220, 230)),
                  ("%.0f FPS   update %.1f ms   draw %.1f ms" % (fps, self._perf[0], self._perf[1]), (215, 220, 230)),
                  ("particles %d%%   gibs %d%%   weather %d%%" % (100 * dm["keep"], 100 * dm["gibs"], 100 * dm["weather"])
@@ -3762,7 +3765,7 @@ class Game:
         for y in range(0, H, max(2, sc(3))):                          # scanlines
             pygame.draw.line(s, (0, 0, 0), (0, y), (W, y))
         if not hasattr(self, "story_font"):
-            self.story_font = pygame.font.Font(None, sc(26))
+            self.story_font = pygame.font.Font(None, max(sc(26), 14))
         f = self.story_font
         x, width = sc(90), W - sc(180)
         st = self.story
@@ -4028,7 +4031,7 @@ class Game:
                 help_ = "SKULLS_DEMAND=%s is set, so this setting isn't saved." % os.environ["SKULLS_DEMAND"]
         elif key == "restart":
             help_ = "Saves your settings and restarts in %s with %s sprites%s." % (
-                perf.MODES[perf.local]["label"], "half-size" if perf.MODES[perf.local]["half"] else "full-size",
+                perf.MODES[perf.local]["label"], perf.size_word(perf.MODES[perf.local]["tile"] or 128),
                 " - this run ends" if self.state == "pause" and self.net is None else
                 (" - you'll leave the net game" if self.net is not None else ""))
         else:

@@ -133,15 +133,17 @@ hides after 5 seconds without mouse movement.
 - **Settings:** demand mode, the demand / FPS readout, damage numbers, sound and music volume, fullscreen, and
   whether the story plays at startup ("Tell me a new story" plays a fresh one any time). Everything is saved as
   you change it. Settings are also on the pause menu.
-- **Demand mode (Settings)** steps HIGH / MID / LOW. It only changes the graphics: every mode has the same
+- **Demand mode (Settings)** steps HIGH / MID / LOW / SUPERLIGHT. It only changes the graphics: every mode has the same
   monsters, with the same health and behaviour, so players on different modes can share a net game.
   - HIGH: full-size sprites at full resolution, every particle and gib.
   - MID: full-size sprites, about 70% of the particles and 60% of the gibs and weather (snow, ash, embers).
   - LOW: half-size sprites drawn at 960 x 540 and stretched to the screen (about a third of the drawing work),
     about 45% of the particles and a third of the gibs and weather.
+  - SUPERLIGHT: quarter-size (32-pixel) sprites drawn at 480 x 270 - a quarter of LOW's drawing again - and the
+    fewest particles, gibs and weather. Chunky, but light enough to aim at a Raspberry Pi 3.
   - Particles, gibs and weather change straight away. The sprite size is set when the game starts, so switching
-    to or from LOW adds **RESTART NOW TO APPLY** under the setting (or it applies at the next launch).
-  - A Raspberry Pi starts on LOW, a PC on HIGH.
+    to or from LOW or SUPERLIGHT adds **RESTART NOW TO APPLY** under the setting (or it applies at the next launch).
+  - A Raspberry Pi 4 / 5 starts on LOW, a Pi 3 on SUPERLIGHT, a PC on HIGH.
 - **To see what's running:** the window title names the mode and sprite size, and **F3** (or Settings > Show
   demand / FPS) puts a readout in the corner: the mode, the sprite size and resolution actually in use, the
   frame rate, update and draw times, and the particle / gib / monster counts.

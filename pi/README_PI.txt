@@ -37,12 +37,15 @@ Net play
 
 Demand mode
   The main menu shows "Demand: LOW". Change it under SETTINGS > DEMAND MODE (LEFT / RIGHT); it's
-  also on the pause menu (ESC). Demand modes only change the graphics: LOW has the fewest particles,
-  gibs and weather. The monsters are the same in every mode. Press F3 to see the mode, frame rate
-  and monster count in the corner.
+  also on the pause menu (ESC). Demand modes only change the graphics; the monsters are the same in
+  every mode. Press F3 to see the mode, frame rate and monster count in the corner.
+  - LOW: 64-pixel sprites at 960 x 540, fewer particles. A Pi 4 / 5 starts here.
+  - SUPERLIGHT: 32-pixel sprites at 480 x 270 (a quarter of LOW's drawing again) and the fewest
+    particles, gibs and weather - chunkier, but the lightest the game gets. A Pi 3 starts here.
+  Changing to or from SUPERLIGHT needs a restart (the settings page offers RESTART NOW).
 
 If it runs slowly
-  - Make sure SETTINGS > DEMAND MODE is LOW.
+  - Make sure SETTINGS > DEMAND MODE is LOW, or SUPERLIGHT for the lightest load (a Pi 3 needs it).
   - Close the web browser and anything else that's open.
   - Deep sectors have hundreds of monsters, and every demand mode has all of them. A Pi 4 copes,
     but it's the hardest part for it (F3 shows the frame rate).
