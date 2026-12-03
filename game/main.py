@@ -1298,10 +1298,34 @@ class Game:
             s.blit(self.small.render("empty slot" if cur[1] == 1 else "empty", True, (110, 115, 130)), (cx, cy))
 
     def overlay(self, s, alpha, color=(0, 0, 0)):
-        o = pygame.Surface((W, H))
-        o.fill(color)
-        o.set_alpha(alpha)
-        s.blit(o, (0, 0))
+        """A full-screen tint (flashes, the hurt flash, fades, menu dimming): blended, or - any other
+        TRANSPARENCY - the checker pattern (OPAQUE too: a solid tint would hide the game)."""
+        if perf.transp == "transparent":
+            o = pygame.Surface((W, H))
+            o.fill(color)
+            o.set_alpha(alpha)
+            s.blit(o, (0, 0))
+            return
+        a = max(0, min(255, int(alpha))) // 16 * 16 + 8          # 16 levels: the tiles cache
+        ph = perf.dither_phase()
+        key = ("dtint", color, a, ph)
+        tile = self._tint.get(key)
+        if tile is None:
+            tile = self._tint[key] = A.dithered(self._solid_tile(color, a), 255, ph)
+        self.tile_over(s, tile)
+
+    def _solid_tile(self, color, alpha):
+        key = ("tile", color, alpha)
+        t_ = self._tint.get(key)
+        if t_ is None:
+            t_ = self._tint[key] = pygame.Surface((64, 64), pygame.SRCALPHA)
+            t_.fill((*color, alpha))
+        return t_
+
+    def tile_over(self, s, tile):
+        """Cover the screen with a 64 x 64 tile (dithered tints: tiny to make, cheap to draw)."""
+        tw, th = tile.get_size()
+        s.fblits([(tile, (x, y)) for y in range(0, H, th) for x in range(0, W, tw)])
 
     def note_device(self, ev):
         """Keyboard / mouse used on purpose (a key, a click, a real mouse move): player 1's prompts and aim follow it."""
@@ -1758,8 +1782,20 @@ class Game:
         surf.blit(self.vig_biome, (0, 0), special_flags=pygame.BLEND_MULT)
         if w.static > 0.02:
             st = self.static_frames[int(self.time * 30) % len(self.static_frames)]
-            st.set_alpha(int(min(1.0, w.static) * 32))
-            surf.blit(st, (0, 0))
+            a_ = int(min(1.0, w.static) * 32)
+            if perf.transp == "transparent":
+                st.set_alpha(a_)
+                surf.blit(st, (0, 0))
+            else:                                       # TV static as speckles of noise instead of a faint wash
+                fi = int(self.time * 30) % len(self.static_frames)
+                key = ("static", fi, a_ // 4, perf.dither_phase())
+                tile = self._tint.get(key)
+                if tile is None:
+                    crop = pygame.Surface((64, 64), pygame.SRCALPHA)
+                    crop.blit(st.subsurface((0, 0, min(64, st.get_width()), min(64, st.get_height()))), (0, 0))
+                    crop.fill((255, 255, 255, a_), special_flags=pygame.BLEND_RGBA_MULT)
+                    tile = self._tint[key] = A.dithered(crop, 255, perf.dither_phase())
+                self.tile_over(surf, tile)
         if w.hurt_flash > 0:
             self.overlay(surf, int(w.hurt_flash * 300), (160, 0, 0))
         if getattr(w, "flash_white", 0) > 0:
