@@ -282,7 +282,8 @@ w.enemies = [e]
 pr_ = __import__("world").Proj("bullet", p.x, p.y, 1, 10, 0, 100, life=1)
 pr_.owner, pr_.tier_leech = p, p.weapon.st["tier_leech"]
 w.hit_enemy(e, 100, 1, 0, pr_)
-check(abs(p.hp - (50 + 100 * 0.08)) < 0.01, "eldritch hits heal 8%% of damage dealt (50 -> %.1f)" % p.hp)
+check(abs(p.heal_bank - 100 * 0.08) < 0.01 and p.hp == 50,
+      "eldritch hits heal 8%% of damage dealt, paid out through the gear-heal cap (%.1f waiting)" % p.heal_bank)
 
 # ---- feedback + cards
 w, p = fresh()

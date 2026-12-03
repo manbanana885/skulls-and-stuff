@@ -57,6 +57,8 @@ print("  seconds for the best gun to kill an average monster: " + ", ".join("sec
 print("  guns handed out: " + ", ".join("sector %d %d" % kv for kv in guns.items()))
 check(secs[5] > secs[1] * 0.6, "by sector 5 monsters still take most of the time they did in sector 1 (was ~3x faster)")
 check(secs[7] > secs[1] * 0.4, "and by sector 7 guns haven't run far ahead (was ~5x faster)")
+check(secs[5] >= secs[1] and secs[7] >= secs[1],
+      "monsters stay a little ahead of the guns: they take at least as long to kill in sectors 5 and 7 as in sector 1")
 check(guns[5] <= 10, "a sector hands out a handful of guns, not a pile (sector 5: %d)" % guns[5])
 check(tier[3] <= WP.EPIC if hasattr(WP, "EPIC") else tier[3] <= 3, "the best gun found by sector 3 is usually Epic at most (%s)" % WP.RARITY[tier[3]][0])
 
@@ -64,8 +66,8 @@ check(tier[3] <= WP.EPIC if hasattr(WP, "EPIC") else tier[3] <= 3, "the best gun
 import support as SU  # noqa: E402
 import bosses as BS  # noqa: E402
 z1, z10 = W.Enemy("zombie", 1, 1, depth=1), W.Enemy("zombie", 1, 1, depth=10)
-check(abs(z10.st["dmg"] / z1.st["dmg"] - 1.45) < 1e-6 and W.STATS["zombie"]["dmg"] == z1.st["dmg"],
-      "monsters hit 45% harder by sector 10 (+5% a sector; the shared stats are untouched)")
+check(abs(z10.st["dmg"] / z1.st["dmg"] - 1.54) < 1e-6 and W.STATS["zombie"]["dmg"] == z1.st["dmg"],
+      "monsters hit 54% harder by sector 10 (+6% a sector; the shared stats are untouched)")
 
 
 def heal_of(level):
@@ -77,10 +79,64 @@ def dmg_of(level):
 
 
 check(abs(heal_of(10) / heal_of(1) - 1.45) < 0.01, "a medbot heals only ~1.45x as much by sector 10 (was 2.8x) - %.2fx" % (heal_of(10) / heal_of(1)))
-check(abs(dmg_of(10) / dmg_of(1) - 1.9) < 0.01, "combat modules hit ~1.9x by sector 10 like guns (was 2.8x) - %.2fx" % (dmg_of(10) / dmg_of(1)))
+check(abs(dmg_of(10) / dmg_of(1) - 1.72) < 0.01, "combat modules hit ~1.72x by sector 10 like guns (was 1.9x) - %.2fx" % (dmg_of(10) / dmg_of(1)))
 b3, b10 = BS.Boss("necroking", 0, 0, 3), BS.Boss("necroking", 0, 0, 10)
-check(abs(b10.maxhp / b3.maxhp - 1.18 ** 7) < 1e-6 and b10.maxhp > 2800,
-      "bosses grow 18%% a sector (sector 10: %.0f health, was 1720)" % b10.maxhp)
+check(abs(b10.maxhp / b3.maxhp - 1.2 ** 7) < 1e-6 and 2900 < b10.maxhp < 3200,
+      "bosses grow 20%% a sector, from an easier start (sector 10: %.0f health)" % b10.maxhp)
+
+# ---- tiers: a steady climb to Epic, a real jump after, nothing that carries a run on its own
+import statistics as STS  # noqa: E402
+trng = random.Random(5)
+rel = {}
+for a in WP.ARCH:
+    c = STS.median(WP.Weapon(a, 0, 1, trng.randrange(1 << 30)).dps() for _ in range(150 if a in WP.VOID_ARCHS else 30))
+    for r in range(11):
+        if r == WP.VOID and a not in WP.VOID_ARCHS:
+            continue
+        n_ = 150 if a in WP.VOID_ARCHS else 30           # only three gun types can be Void: sample them harder
+        rel.setdefault(r, []).append(STS.median(WP.Weapon(a, r, 1, trng.randrange(1 << 30)).dps() for _ in range(n_)) / c)
+rel = {r: STS.median(v) for r, v in rel.items()}
+print("  tier damage vs Common: " + ", ".join("%s x%.2f" % (WP.RARITY[r][0], rel[r]) for r in range(11)))
+check(all(abs(rel[r] / WP.TIER_POWER[r] - 1) < 0.12 for r in range(11)), "every tier hits close to its TIER_POWER")
+check(all(rel[r + 1] > rel[r] for r in range(4)) and rel[3] < 1.6, "Common to Epic is a steady climb (Epic x%.2f)" % rel[3])
+check(rel[4] > rel[3] * 1.25 and max(rel.values()) < 3.6, "Legendary is a jump; nothing passes x3.6 (Sacred was x13)")
+
+
+def tier_odds(level):
+    rr = random.Random(9)
+    n = 200000
+    got = [0] * 11
+    for _ in range(n):
+        got[WP.roll_rarity(rr, level)] += 1
+    return [g / n for g in got]
+
+
+o10 = tier_odds(10)
+check(abs(o10[WP.CHAOS] / o10[WP.DEMONIC] - 1) < 0.2 and abs(o10[WP.VOID] / o10[WP.SACRED] - 1) < 0.2,
+      "Chaos is about as rare as Demonic, Void as Sacred")
+check(1 / 400 < sum(o10[WP.DEMONIC:]) < 1 / 40, "an exotic tier is a rare find by sector 10 (1 in %d drops)" % round(1 / sum(o10[WP.DEMONIC:])))
+
+# ---- gear healing is capped at 2 a second
+import support as SU2  # noqa: E402
+hw = W.World(2, [W.Player(0, 0, 0, "skelebot")], seed=5, biome="facility")
+hp_ = hw.players[0]
+hp_.hp = 10
+
+
+class StillInput:
+    move, aim, fire, alt = (0.0, 0.0), (1.0, 0.0), False, False
+    pressed, pending = set(), set()
+    keyboard = mouse_mode = False
+    last = "pad"
+
+    def __getattr__(self, name):
+        return None
+
+
+for _ in range(60):
+    hp_.gear_heal(50)                     # far more than the cap, every frame
+    hp_.update(hw, 1 / 60, StillInput())
+check(abs(hp_.hp - 12) < 0.05 and W.GEAR_HEAL_CAP == 2.0, "gear heals at most 2 integrity a second (10 -> %.2f in 1 s)" % hp_.hp)
 
 # ---- bigger parties, tougher monsters
 import main  # noqa: E402

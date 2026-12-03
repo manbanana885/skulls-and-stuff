@@ -56,7 +56,19 @@ def frames(n, press=None, draw_every=1):
             g.draw()
 
 
-check(g.state == "intro", "the game opens on the story")
+check(g.state == "splash" and g.SPLASH[g.splash_i][0] == "legal" and g.splash_next == "intro",
+      "the game opens on the warnings, with the story to follow")
+g.draw()
+pygame.image.save(g.screen, os.path.join(out, "splash_legal.png"))
+frames(5, "a")
+check(g.state == "splash" and g.splash_i == 0, "a press in the first moments doesn't skip the warning by accident")
+frames(int(60 * g.SPLASH_MIN) + 1)
+frames(1, "a")
+check(g.state == "splash" and g.SPLASH[g.splash_i][0] == "drugs", "then a press moves on to WINNERS DON'T DO DRUGS")
+frames(30)
+pygame.image.save(g.screen, os.path.join(out, "splash_drugs.png"))
+frames(int(60 * g.SPLASH[g.splash_i][1]) + 2)
+check(g.state == "intro", "left alone, it moves on to the story")
 frames(90)
 starts, end = g.intro_times()
 check(0 < g._intro_typed < sum(len(ln) for ln in g.story.lines), "it types itself out (%d characters so far)" % g._intro_typed)
@@ -146,7 +158,10 @@ saved = json.load(open(SAVE))
 check(saved.get("sound") == 0.8 and saved.get("music") == 0.9 and saved.get("intro") is False and saved.get("damage_numbers") is True,
       "settings are saved as they change (%s)" % {k: saved.get(k) for k in ("sound", "music", "intro", "damage_numbers")})
 g2 = main.Game(windowed=True)
-check(g2.state == "title" and abs(g2.sound_vol - 0.8) < 1e-6 and not g2.intro_on, "next launch: no story, volumes kept")
+check(g2.state == "splash" and g2.splash_next == "title" and abs(g2.sound_vol - 0.8) < 1e-6 and not g2.intro_on,
+      "next launch: the warnings, then no story, volumes kept")
+g2.end_splash()
+check(g2.state == "title" and g2.title_page == "main", "Esc on the warnings goes straight on (here, to the title)")
 g.menu_i = rows.index("story")
 old = g.story.text()
 frames(1, "a")

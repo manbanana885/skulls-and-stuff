@@ -342,7 +342,21 @@ BARREL_WEIGHTS = {
 }
 
 
+# Healing from gear - medbots, the Bile Leech, tether beams, lifesteal, Blood Pact, Sacred and Eldritch guns - all adds
+# up into one store that pays out at most this many points of integrity a second. Health vials, revives and the heal
+# between sectors aren't gear and aren't capped.
+GEAR_HEAL_CAP = 2.0
+GEAR_HEAL_BANK = 10.0         # how much can wait in the store (a kill's lifesteal isn't lost, just paid out over time)
+
+
 class Player:
+    heal_bank = 0.0
+
+    def gear_heal(self, amount):
+        """Healing from gear: it goes into the store, paid out at GEAR_HEAL_CAP a second (see update)."""
+        if amount > 0 and self.alive and self.hp < self.max_hp:
+            self.heal_bank = min(GEAR_HEAL_BANK, self.heal_bank + amount)
+
     R = 0.28
     SPEED = 4.4
 
@@ -545,9 +559,16 @@ class Player:
         fx_ = WP.TIER_FX.get(self.weapon.rarity)
         if fx_ and fx_.get("regen"):        # sacred heals, demonic / eldritch eat at you (never below 10%)
             if fx_["regen"] > 0:
-                self.hp = min(self.max_hp, self.hp + fx_["regen"] * dt)
+                self.gear_heal(fx_["regen"] * dt)
             elif self.hp > self.max_hp * 0.1:
                 self.hp = max(self.max_hp * 0.1, self.hp + fx_["regen"] * dt)
+        if self.heal_bank > 0:              # gear healing is paid out at no more than GEAR_HEAL_CAP a second
+            if self.hp >= self.max_hp or not self.alive:
+                self.heal_bank = 0.0
+            else:
+                pay = min(self.heal_bank, GEAR_HEAL_CAP * dt)
+                self.hp = min(self.max_hp, self.hp + pay)
+                self.heal_bank -= pay
         if self.salvo_q > 0:
             self.salvo_t -= dt
             while self.salvo_q > 0 and self.salvo_t <= 0:
@@ -688,12 +709,13 @@ def weapon_to_shot(wp):
     return sh
 
 
-ENEMY_HP = 1.2                # every ordinary monster's health multiplier (rebalance: 20% tougher from sector 1)
-ENEMY_HP_GROWTH = 0.27        # ... plus this much per sector (was 0.15: by sector 5 guns had far outgrown monsters)
+ENEMY_HP = 1.0                # every ordinary monster's health multiplier at sector 1 (was 1.2: an easier start) ...
+ENEMY_HP_GROWTH = 0.42        # ... plus this much of it per sector: the same climb as before (+0.42 of base a sector)
 GUN_DROP_BASE = 0.025         # chance an ordinary monster drops a gun (WEAPON_DROP lists the generous ones)
 GUN_DROP_SCALE = 0.3          # every monster's gun-drop chance is multiplied by this (sectors hold many more monsters now)
 PARTY_HP_PER_PLAYER = 0.2     # monsters and bosses: +20% health for each player after the first
-ENEMY_DMG_GROWTH = 0.05       # monsters hit +5% harder per sector (claws, bites and their shots)
+CATACLYSM_BOSS = (0.35, 0.15)  # share of a boss's health a reactor-sized blast takes: at its heart, at its edge
+ENEMY_DMG_GROWTH = 0.06       # monsters hit +6% harder per sector (claws, bites and their shots; was +5%)
 _party_hp = 1.0               # the current world's party multiplier (World.set_party keeps it up to date)
 
 
@@ -2642,7 +2664,7 @@ class World:
             who = getattr(fx, "owner", None) if not isinstance(fx, dict) else self._shooter
             who = getattr(who, "owner_player", who)
             if isinstance(who, Player) and who.alive:
-                who.hp = min(who.max_hp, who.hp + dealt * tl)
+                who.gear_heal(dealt * tl)
         smite = get("smite")
         if smite and not get("hostile") and rnd.random() < smite:
             self.smite(e, raw, get("smite_kind"))
@@ -2796,11 +2818,11 @@ class World:
         if p.hp <= 0 and p.alive:
             for g in p.equipped():
                 if g.kind == "battery" and g.elem == "revive" and g.charge >= g.p["capacity"]:
-                    g.charge = 0
+                    p.gear[p.gear.index(g)] = None      # spent: the battery burns out bringing you back
                     p.hp = p.max_hp * g.p["heal"]
                     p.invuln = 2.0
                     self.explode(p.x, p.y, 2.5, 20, (230, 220, 190), hurt_player=False)
-                    self.message("BONE BATTERY DISCHARGED - REBOOTED", (230, 220, 190))
+                    self.message("BONE BATTERY SPENT - REBOOTED", (230, 220, 190))
                     sfx.play("power")
                     return
             p.hp = 0
@@ -2911,7 +2933,7 @@ class World:
         # lifesteal
         heal = p.weapon.st["lifesteal"] + p.mult("leech", 0)
         if heal and p.alive:
-            p.hp = min(p.max_hp, p.hp + heal)
+            p.gear_heal(heal)
         # loot
         if rnd.random() < WEAPON_DROP.get(k, GUN_DROP_BASE) * GUN_DROP_SCALE:
             self.drop_weapon(e.x, e.y, 0.6 if big else 0.0)
@@ -3621,8 +3643,17 @@ class World:
             for s in self.spawners:
                 if s.alive and math.hypot(s.x - x, s.y - y) < R:
                     s.hit(self, 1e5)
-        # everything in range: monsters, bosses, barrels, crates, hives, turrets, reactors (chain) - and the walls
-        self.explode(x, y, R, 150, col, hurt_player=False, breach=R, dtype="explosive")
+        # bosses: a flat blast would barely scratch a deep boss, so it takes a share of its health - 35% at the
+        # heart of the blast, 15% at the edge (luring one onto a reactor is worth it)
+        if not annihilate:
+            for bs in self.bosses:
+                d = math.hypot(bs.x - x, bs.y - y)
+                if bs.alive and d < R + bs.r:
+                    bs.hit(self, bs.maxhp * (CATACLYSM_BOSS[0] - (CATACLYSM_BOSS[0] - CATACLYSM_BOSS[1]) * min(1.0, d / R)),
+                           (bs.x - x) * 30, (bs.y - y) * 30)
+        # everything in range: monsters, bosses, barrels, crates, hives, turrets, reactors (chain) - and the walls.
+        # The damage grows with the monsters' health, so a deep sector's monsters are flattened too.
+        self.explode(x, y, R, 150 * (1 + ENEMY_HP_GROWTH * (self.depth - 1)), col, hurt_player=False, breach=R, dtype="explosive")
         for (px_, py_), name in list(L.props.items()):      # heavy furniture too (barrels/crates went up in the blast)
             if math.hypot(px_ + 0.5 - x, py_ + 0.5 - y) < R and L.solid[L.i(px_, py_)] == 2 \
                     and (px_, py_) not in self.barrels and (px_, py_) not in self.crates:

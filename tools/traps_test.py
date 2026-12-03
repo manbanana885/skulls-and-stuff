@@ -147,6 +147,25 @@ for biome in TR.BIOME_TRAPS:
     dt = time.perf_counter() - t0
     print("%-10s traps %-58s fps %.0f" % (biome, " ".join("%s:%d" % kv for kv in sorted(counts.items())), fr / max(dt, 1e-6)))
     print("            " + "  |  ".join(seen))
+# ---- a reactor going up takes a real share of a boss's health, and flattens deep monsters
+import bosses as BS  # noqa: E402
+g.new_world(10)
+w = g.world
+p = w.player
+bs = BS.Boss(next(iter(BS.BE.BOSSES)), p.x + 6, p.y, 10)
+w.bosses = [bs]
+deep = Enemy("brute", p.x + 4, p.y + 1, awake=True, depth=10)
+w.enemies = [deep]
+h0 = bs.hp
+w.cataclysm(bs.x + 3, bs.y, TR.REACTOR_RADIUS, (120, 255, 90))
+took = (h0 - bs.hp) / bs.maxhp
+print("reactor vs sector-10 boss: took %.0f%% of its health; deep brute alive: %s" % (100 * took, deep.alive and deep.hp > 0))
+if not (0.25 < took < 0.6):
+    print("FAIL a reactor blast near a boss should take a real share of its health (took %.0f%%)" % (100 * took))
+    errors += 1
+if deep.alive and deep.hp > 0:
+    print("FAIL a reactor blast should flatten a sector-10 brute")
+    errors += 1
 print()
 bad = [k for k, (a, b) in hurt_by.items() if a <= 0 and not k.startswith("wind")]
 badm = [k for k, (a, b) in hurt_by.items() if b <= 0 and not k.startswith(("wind", "turret", "pool/mud"))]

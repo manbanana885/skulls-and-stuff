@@ -57,11 +57,11 @@ def dir_index(wx, wy, n):
     return int(round(a / (TAU / n))) % n
 
 
-def outlined(surf, color=(10, 6, 10)):
+def outlined(surf, color=(10, 6, 10), r=None):
     mask = pygame.mask.from_surface(surf, 100)
     sil = mask.to_surface(setcolor=(*color, 255), unsetcolor=(0, 0, 0, 0))
     out = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
-    r = max(1, int(S))
+    r = max(1, int(S)) if r is None else r
     for d in range(1, r + 1):
         for dx, dy in ((-d, 0), (d, 0), (0, -d), (0, d)):
             out.blit(sil, (dx, dy))
@@ -142,6 +142,9 @@ def light_solid(surf, cut=0.22):
 class Sprite:
     def __init__(self, name, meta, outline=False):
         self.name = name
+        if outline and meta.get("outlined") and TILE_W >= 64:
+            outline = False               # baked into the images (tools/bake_outlines.py): nothing to do at load
+        # (at SUPERLIGHT's tiny size the shrunk baked outline goes faint, so a crisp 1-pixel one is drawn over it)
         self.dirs = meta["dirs"]
         self.anims = meta["anims"]
         self.ax, self.ay = meta["anchor"]
@@ -197,12 +200,38 @@ class Sprite:
 
 
 OUTLINED = {"player_legs", "player_torso", "zombie", "spider", "leech", "drone", "health", "power", "spawner"}
+# every creature gets the dark outline: all monsters (the original ones and the bestiary's), every boss, and all three
+# playable bodies (legs and every gun-holding torso) - worked out from the game's own lists, so new ones get it too
+_BASE_MONSTERS = ("zombie", "leech", "spider", "drone", "crawler", "spitter", "bloater", "brute", "turret", "walker",
+                  "skull", "hellspawn", "wretch", "stalker", "mimic")
+OUTLINE_PREFIXES = ("gib_", "torso_", "cbtorso_", "mttorso_", "sup_", "st_", "boss_")
+
+
+def _creatures():
+    names = set(OUTLINED) | set(_BASE_MONSTERS)
+    try:
+        import bestiary
+        names |= set(bestiary.ENEMIES)
+    except Exception:
+        pass
+    try:
+        import characters
+        names |= {c["legs"] for c in characters.CHARS.values()}
+    except Exception:
+        pass
+    return names
+
+
+def outlined_name(name):
+    return name in _CREATURES or name.startswith(OUTLINE_PREFIXES)
 
 
 def load_all():
     if not _manifest:
         raise SystemExit("No sprites found. Run build_assets.bat first (renders assets with Blender).")
-    return {name: Sprite(name, meta, name in OUTLINED or name.startswith(("gib_", "torso_", "sup_", "st_")))
+    global _CREATURES
+    _CREATURES = _creatures()
+    return {name: Sprite(name, meta, outlined_name(name))
             for name, meta in _manifest.items() if not name.startswith("_")}
 
 

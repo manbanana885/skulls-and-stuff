@@ -121,6 +121,13 @@ RARITY = [("Common", (205, 205, 205)), ("Uncommon", (80, 225, 95)), ("Rare", (70
           ("Eldritch", (90, 255, 90)), ("Sacred", (255, 255, 255)), ("Of the Void", (235, 235, 245)), ("Chaos", (255, 60, 200))]
 LEGENDARY, MYTHICAL, DEMONIC, ELDRITCH, SACRED, VOID, CHAOS = 4, 5, 6, 7, 8, 9, 10
 TOP_TIERS = (MYTHICAL, DEMONIC, ELDRITCH, SACRED, VOID, CHAOS)
+# How hard each tier hits, as the median damage per second against a Common of the same gun type, brand and mods
+# included. Common to Epic is a steady climb; Legendary and up are a real jump, but no single drop carries a run
+# (Sacred was ~13x a Common). The top tiers are special for what they do (smites, black holes, lifesteal, chaos).
+TIER_POWER = (1.0, 1.12, 1.25, 1.4, 1.9, 2.4, 2.9, 2.9, 3.2, 2.4, 2.7)
+# The factor each tier multiplies a gun's base damage by to get there: tiers with more mods (Eldritch: twin / triple
+# shots) need less. Recalibrate with tools/tiers_test.py if mods or brands change.
+TIER_DMG = (1.0, 1.018, 1.031, 1.043, 1.045, 1.067, 0.736, 0.683, 0.938, 1.114, 1.083)
 # Void guns: only these archetypes. Every impact opens a black hole that drags monsters in, then collapses and explodes.
 VOID_ARCHS = ("revolver", "grenade", "tac_nuke")
 VOID_PULL = (4.0, 6.0)        # pull radius (tiles), rolled per gun
@@ -530,9 +537,8 @@ class Weapon:
             st["demonic_bonus"] = rng.uniform(0.10, 0.30)
             st["dmg"] *= 1 + st["demonic_bonus"]
         st["tier_leech"] = TIER_FX.get(rarity, {}).get("leech", 0.0)
-        # void guns hit ~3x their ordinary counterparts once brand and mods are in (median dps ratio vs a common gun)
-        st["dmg"] *= (1 + 0.07 * rarity) * {LEGENDARY: 1.35, MYTHICAL: 1.7, DEMONIC: 1.85, ELDRITCH: 2.0, SACRED: 2.4, VOID: 1.05,
-                                            CHAOS: 1.6}.get(rarity, 1.0) * (1 + GUN_LEVEL_GROWTH * (level - 1))
+        # the tier's damage factor, set so that once brand and mods are in, a gun lands near TIER_POWER (see below)
+        st["dmg"] *= TIER_DMG[rarity] * (1 + GUN_LEVEL_GROWTH * (level - 1))
         st["mag"] = 1 if st["barrels"] else max(1, int(round(st["mag"])))
         st["pellets"] = int(round(st["pellets"]))
         self.st = st
@@ -678,15 +684,18 @@ RARE_ONLY = False      # run_loot_test.bat: every roll is Mythical / Demonic / E
 
 
 # pacing: how fast found guns get stronger, sector by sector (see tools/pacing_test.py)
-GUN_LEVEL_GROWTH = 0.1        # a gun's damage per sector it was found in (+10% a sector; was +20%)
-RARITY_RAMP = 0.12            # how quickly the better tiers become likelier, per sector (was 0.35) ...
+GUN_LEVEL_GROWTH = 0.08       # a gun's damage per sector it was found in (+8% a sector; was +10%): monsters grow faster
+RARITY_RAMP = 0.10            # how quickly the better tiers become likelier, per sector (was 0.12) ...
 RARITY_RAMP_CAP = 14          # ... and for how many sectors it keeps climbing (was 8)
+# sector-1 odds per tier, Common .. Chaos. The tiers above Legendary keep a fixed share of Legendary's odds as they
+# climb. Demonic, Eldritch and Chaos are equally likely; Sacred and Void a little rarer (Void used to be 40x rarer)
+TIER_ODDS = (60, 26, 10, 3.5, 0.8, 0.24, 0.07, 0.07, 0.06, 0.06, 0.07)
 
 
 def roll_rarity(rng, level, bonus=0):
     if RARE_ONLY:
         return rng.choice(TOP_TIERS)
-    w = [60, 26, 10, 3.5, 0.8, 0.24, 0.06, 0.035, 0.016, 0.006, 0.007]     # mythical .. sacred, void, chaos: rare, but you will find some
+    w = list(TIER_ODDS)
     shift = min(level - 1, RARITY_RAMP_CAP) * RARITY_RAMP + bonus
     for i in range(len(w)):
         w[i] *= (1 + shift) ** (min(i, LEGENDARY) * 0.8)     # tiers above legendary keep a fixed ratio to it

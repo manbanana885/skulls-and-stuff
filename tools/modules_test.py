@@ -228,7 +228,10 @@ try:
         w.hit_enemy(e, 5, 1, 0, {})
     check(bb.charge == bb.p["capacity"], "kills charge the battery (%d/%d)" % (bb.charge, bb.p["capacity"]))
     w.hurt_player(999, p.x + 1, p.y)
-    check(p.alive and p.hp > 0 and bb.charge == 0, "a charged revive battery brings you back (hp %.0f)" % p.hp)
+    check(p.alive and p.hp > 0 and bb not in p.gear, "a charged revive battery brings you back, and is used up (hp %.0f)" % p.hp)
+    p.invuln = 0.0                       # past the reboot's grace period
+    w.hurt_player(999, p.x + 1, p.y)
+    check(not p.alive, "it only saves you once")
     w, p = fresh()
     bb = module(p, "battery", elem="nova")
     ms = pinned(w, [(p.x + 2, p.y)])
