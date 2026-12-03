@@ -33,10 +33,11 @@ def check(ok, msg):
 rr = random.Random(1)
 n = 600000
 tiers = [WP.roll_rarity(rr, 5) for _ in range(n)]
-c = {t: tiers.count(t) for t in (WP.SACRED, WP.VOID, WP.CHAOS)}
-print("  depth 5: sacred 1 in %d, void 1 in %d, chaos 1 in %d" % tuple(n // max(1, c[t]) for t in (WP.SACRED, WP.VOID, WP.CHAOS)))
-check(0 < c[WP.VOID] < c[WP.SACRED] and 0 < c[WP.CHAOS] < c[WP.SACRED] and 0.6 < c[WP.CHAOS] / c[WP.VOID] < 1.8,
-      "void is the rarest tier, chaos about as rare")
+c = {t: tiers.count(t) for t in (WP.DEMONIC, WP.SACRED, WP.VOID, WP.CHAOS)}
+print("  depth 5: demonic 1 in %d, sacred 1 in %d, void 1 in %d, chaos 1 in %d"
+      % tuple(n // max(1, c[t]) for t in (WP.DEMONIC, WP.SACRED, WP.VOID, WP.CHAOS)))
+check(c[WP.VOID] > 0 and 0.85 < c[WP.VOID] / c[WP.SACRED] < 1.15 and 0.85 < c[WP.CHAOS] / c[WP.DEMONIC] < 1.15,
+      "void is as rare as sacred, chaos as rare as demonic")
 archs = {WP.generate(5, random.Random(i), rarity=WP.VOID).arch for i in range(300)}
 check(archs == set(WP.VOID_ARCHS), "void guns are only revolvers, grenade launchers and tactical nukes (%s)" % sorted(archs))
 check(WP.Weapon("smg", WP.VOID, 1, 2).rarity == WP.SACRED, "a fixed archetype that can't hold the void comes out sacred")
@@ -48,7 +49,7 @@ for a in WP.VOID_ARCHS:
         ratios.append(WP.Weapon(a, WP.VOID, 1, i).dps() / WP.Weapon(a, 0, 1, i).dps())
 ratios.sort()
 print("  void vs common damage: median x%.2f" % ratios[len(ratios) // 2])
-check(2.5 < ratios[len(ratios) // 2] < 4.0, "void guns hit roughly 3x their ordinary counterparts")
+check(2.0 < ratios[len(ratios) // 2] < 3.0, "void guns hit roughly 2.4x their ordinary counterparts (plus the black holes)")
 WP.RARE_ONLY = True
 loot = {WP.roll_rarity(random.Random(i), 2) for i in range(300)}
 mods_ = {SU.generate(3, random.Random(i)).rarity for i in range(300)}

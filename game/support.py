@@ -282,7 +282,7 @@ MAKERS = {
 ARC_MAX = 2.8                          # no shield wraps more than ~160 degrees
 
 # ---------------------------------------------------------------- scaling (matches the guns)
-LEVEL_STEP = 0.1                       # damage per sector (+10%, like a gun's level; was +20% on everything)
+LEVEL_STEP = 0.08                      # damage per sector (+8%, like a gun's level; was +10%)
 LEVEL_STEP_SOFT = 0.05                 # healing / blocks / armour per sector: +5%, the pace monster damage grows,
                                        # so a sector-10 medbot or shield isn't 3x a match for monsters that hit no harder
 POWER_STATS = {"dmg", "dps", "drain", "burn"}       # take the guns' full tier multiplier
@@ -290,9 +290,12 @@ SOFT_STATS = {"heal", "capacity", "hp"}             # take its square root (bloc
 
 
 def tier_mult(rarity):
-    """The guns' tier damage multiplier (weapons.Weapon), so an Epic module sits where an Epic gun does."""
-    return (1 + 0.07 * rarity) * {WP.LEGENDARY: 1.35, WP.MYTHICAL: 1.7, WP.DEMONIC: 1.85, WP.ELDRITCH: 2.0,
-                                  WP.SACRED: 2.4}.get(rarity, 1.0)
+    """How much a tier lifts a module's power stats, so an Epic module sits about where an Epic gun does
+    (weapons.TIER_POWER) once its better rolls and traits are in. Recalibrate with tools/rebalance_test.py."""
+    return MODULE_TIER[min(rarity, len(MODULE_TIER) - 1)]
+
+
+MODULE_TIER = (1.0, 0.93, 0.89, 0.85, 0.93, 0.87, 1.07, 0.87, 0.87)     # the better rolls and traits do most of it
 
 
 # ---------------------------------------------------------------- traits: a module's rolls, by tier like a gun's mods
@@ -408,7 +411,7 @@ class Support:
             v = lo + (hi - lo) * u
             if name in SCALED and (kind, name) not in NOT_SCALED:
                 if name in SOFT_STATS:
-                    v *= (1 + LEVEL_STEP_SOFT * (level - 1)) * tm ** 0.5
+                    v *= (1 + LEVEL_STEP_SOFT * (level - 1)) * WP.TIER_POWER[rarity] ** 0.5
                 else:
                     v *= lv * (tm if name in POWER_STATS else 1.0)
             if name in INT:
@@ -794,7 +797,7 @@ class Support:
         self.healing = pl.alive and pl.hp < pl.max_hp and d < self.p["reach"]
         if self.healing:
             triage = 2.0 if self.has("triage") and pl.hp < pl.max_hp * 0.35 else 1.0
-            pl.hp = min(pl.max_hp, pl.hp + self.p["heal"] * triage * dt)
+            pl.gear_heal(self.p["heal"] * triage * dt)
             if random.random() < dt * 4:
                 from world import Particle
                 w.add(Particle("glow", pl.x + random.uniform(-0.25, 0.25), pl.y + random.uniform(-0.25, 0.25), 0.9, 0, 0,
@@ -939,7 +942,7 @@ class Support:
                 amt = self.p["drain"] * pl.dmg_mult() * dt
                 w.dot(e, amt, "chemical")
                 if pl.alive:
-                    pl.hp = min(pl.max_hp, pl.hp + amt * self.p["heal"])
+                    pl.gear_heal(amt * self.p["heal"])
                 if random.random() < dt * 6:
                     from world import Particle
                     w.add(Particle("blood", e.x, e.y, 0.8, (pl.x - e.x) * 0.8, (pl.y - e.y) * 0.8, 1.0, 0.6,
@@ -1202,7 +1205,7 @@ class Support:
             end = (partner.x, partner.y)
             if self.p["heal"] > 0:
                 for q in (pl, partner):
-                    q.hp = min(q.max_hp, q.hp + self.p["heal"] * dt)
+                    q.gear_heal(self.p["heal"] * dt)
         else:
             self.ang += self.p["spin"] * dt
             L = self.p["length"]

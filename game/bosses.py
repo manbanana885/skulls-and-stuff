@@ -287,9 +287,9 @@ ATTACKS = {"aimed": a_aimed, "fan": a_fan, "ring": a_ring, "spiral": a_spiral, "
 
 
 # ---------------------------------------------------------------- boss
-BOSS_HP = 0.8                 # boss health multiplier (rebalance: bosses 20% softer)
+BOSS_HP = 0.68                # boss health multiplier (was 0.8: an easier start, the same x1.2 climb)
 BOSS_HP_START = 862           # sector 1 boss health before BOSS_HP (690 after) ...
-BOSS_HP_GROWTH = 1.18         # ... x1.18 a sector: a boss lasts about half a minute against the gear a run usually has
+BOSS_HP_GROWTH = 1.2          # ... x1.2 a sector (was 1.18): a little ahead of the gear a run usually has
                               #     (was 450 + 170 a sector: by sector 10 a good player cleared a boss in seconds)
 
 
