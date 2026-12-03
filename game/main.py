@@ -724,6 +724,8 @@ class Game:
         self._clock = None
         if self.intro_on:
             self.state = "intro"
+        self.splash_next, self.splash_i, self.splash_t = self.state, 0, 0.0
+        self.state = "splash"                 # the warnings come first, then the story (or the title)
         self.title_msg = ("", 0.0)
         if os.environ.pop("SKULLS_RESTARTED", None):          # back from RESTART NOW: straight to the settings
             self.state, self.title_page = "title", "settings"
@@ -936,6 +938,8 @@ class Game:
                         self.leave_net()
                     elif ev.key == pygame.K_ESCAPE and self.state == "intro":
                         self.end_intro()
+                    elif ev.key == pygame.K_ESCAPE and self.state == "splash":
+                        self.end_splash()
                     elif ev.key in (pygame.K_ESCAPE, pygame.K_BACKSPACE) and self.state == "title" and self.title_page != "main":
                         self.title_go("main")             # Esc / Backspace on a title page: back to the main menu
                     elif ev.key == pygame.K_ESCAPE:
@@ -995,6 +999,9 @@ class Game:
             return
         if self.state != "play" or self.transition > 0:
             sfx.stop_loops()
+        if self.state == "splash":
+            self.update_splash(dt)
+            return
         if self.state == "intro":
             self.update_intro(dt)
             return
@@ -1076,6 +1083,9 @@ class Game:
         s = self.screen
         perf.phase ^= 1                       # HIGH-SPEED DITHER: the other checker pattern this frame
         if self.net is not None and self.net.draw(self, s):
+            return
+        if self.state == "splash":
+            self.draw_splash(s)
             return
         if self.state == "intro":
             self.draw_intro(s)
@@ -3820,6 +3830,92 @@ class Game:
         elif key == "join":
             sfx.play("start")
             self.net = NP.JoinScreen(self)
+
+    # the startup cards, before the story: the warnings, then a word from the management
+    SPLASH = (
+        ("legal", 9.0),
+        ("drugs", 3.5),
+    )
+    SPLASH_MIN = 0.6            # a press only skips a card after it has been up this long (no skipping by accident)
+    SPLASH_FADE = 0.45
+    LEGAL = (
+        ("WARNING", None),
+        ("CONTENT", "This game contains poorly drawn violence: skeletons, crude robots, mutants, gore, "
+                    "explosions and a great deal of falling apart. None of it is real. Please do not try any of it at home."),
+        ("PHOTOSENSITIVITY", "Flashing lights, explosions, lightning and rapidly changing patterns appear throughout this "
+                             "game. A small number of people may have seizures when exposed to certain lights or patterns, "
+                             "even with no history of epilepsy. If you or anyone in your family has an epileptic condition, "
+                             "talk to a doctor before playing. Stop playing at once and see a doctor if you feel dizzy, "
+                             "or have blurred vision, eye or muscle twitches, disorientation, loss of awareness, or any "
+                             "involuntary movement. Play in a well-lit room, sit back from the screen and take breaks."),
+        ("", "Any resemblance to actual skeletons, living or dead, is purely coincidental."),
+    )
+
+    def update_splash(self, dt):
+        self.splash_t += dt
+        _, dur = self.SPLASH[self.splash_i]
+        click = self.menu_mouse([pygame.Rect(0, 0, W, H)])
+        pressed = click is not None or any(k in i.pressed for i in self.inputs for k in ("start", "a", "confirm", "deploy"))
+        if self.splash_t >= dur or (pressed and self.splash_t >= self.SPLASH_MIN):
+            self.splash_i += 1
+            self.splash_t = 0.0
+            if self.splash_i >= len(self.SPLASH):
+                self.end_splash()
+
+    def end_splash(self):
+        self.state = self.splash_next
+        if self.state == "intro":
+            self.intro_t, self._intro_typed = 0.0, 0
+        elif self.state == "title":
+            self.end_intro()
+
+    def splash_fade(self):
+        """0..1: how far the current card has faded in (and, near its end, back out). Quantised so text caches."""
+        _, dur = self.SPLASH[min(self.splash_i, len(self.SPLASH) - 1)]
+        t = self.splash_t
+        k = min(1.0, t / self.SPLASH_FADE, max(0.0, dur - t) / self.SPLASH_FADE)
+        return round(max(0.0, k) * 12) / 12.0
+
+    def draw_splash(self, s):
+        s.fill((0, 0, 0))
+        if self.splash_i >= len(self.SPLASH):
+            return
+        k = self.splash_fade()
+
+        def col(c):
+            return tuple(int(v * k) for v in c)
+        kind, _ = self.SPLASH[self.splash_i]
+        if kind == "legal":
+            if not hasattr(self, "story_font"):
+                self.story_font = pygame.font.Font(None, max(sc(26), 14))
+            f = self.story_font
+            x, width = sc(110), W - sc(220)
+            y = sc(46)
+            title, _ = self.LEGAL[0]
+            img = self.render_fit(self.big, title, col((255, 200, 60)), width)
+            s.blit(img, img.get_rect(midtop=(W / 2, y)))
+            y += img.get_height() + sc(14)
+            for head, body in self.LEGAL[1:]:
+                if head:
+                    hd = self.render_fit(self.mid, head, col((255, 90, 60)), width)
+                    s.blit(hd, (x, y))
+                    y += hd.get_height() + sc(4)
+                c = (215, 222, 210) if head else (140, 150, 160)
+                for row in self.wrap(f, body, width):
+                    img = self.render_fit(f, row, col(c), width)
+                    s.blit(img, (x, y))
+                    y += f.get_linesize()
+                y += sc(14)
+        else:                                       # a word from the management
+            pulse = 0.85 + 0.15 * math.sin(self.time * 3.0)
+            for i, (txt, c, yy) in enumerate((("WINNERS", (255, 255, 255), H / 2 - sc(70)),
+                                              ("DON'T DO", (255, 255, 255), H / 2),
+                                              ("DRUGS", (255, 60, 50), H / 2 + sc(70)))):
+                cc = col(c) if i < 2 else col(tuple(int(v * pulse) for v in c))
+                cc = tuple(int(v) // 8 * 8 for v in cc)
+                img = self.render_fit(self.big, txt, cc, W - sc(60))
+                s.blit(img, img.get_rect(center=(W / 2, yy)))
+            pygame.draw.line(s, col((120, 30, 30)), (W / 2 - sc(160), H / 2 + sc(118)), (W / 2 + sc(160), H / 2 + sc(118)), max(1, sc(2)))
 
     # the intro: the story types itself out, a line at a time
     INTRO_CPS = 65              # characters per second
